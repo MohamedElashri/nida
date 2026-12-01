@@ -80,4 +80,6 @@ reuse cached work. Set `VERSION`, `COMMIT`, `DATE`, or `BUILT_BY` to override it
 build metadata.
 
 
+## License
+
 [MIT](./LICENSE)
