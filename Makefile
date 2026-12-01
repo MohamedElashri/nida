@@ -17,8 +17,6 @@ DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 BUILT_BY ?= local
 LDFLAGS := -X github.com/MohamedElashri/nida/internal/buildinfo.Version=$(VERSION) -X github.com/MohamedElashri/nida/internal/buildinfo.Commit=$(COMMIT) -X github.com/MohamedElashri/nida/internal/buildinfo.Date=$(DATE) -X github.com/MohamedElashri/nida/internal/buildinfo.BuiltBy=$(BUILT_BY)
 
-export GOCACHE := $(CURDIR)/.gocache
-export GOMODCACHE := $(CURDIR)/.gomodcache
 export GOPROXY ?= https://proxy.golang.org,direct
 export GOSUMDB ?= sum.golang.org
 

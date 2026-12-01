@@ -28,3 +28,5 @@ third_party/js/node_modules/
 
 # Migration test fixtures are real sites; never ignore their files.
 !internal/migrate/testdata/**
+
+/build-meson/

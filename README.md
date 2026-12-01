@@ -63,6 +63,21 @@ Release history is in the [Changelog](./CHANGELOG.md).
 
 Preview any of them with `nida serve ./example-site`.
 
-## License
+## Build from source
+
+Install Meson 1.3+, Ninja, and the Go version in `go.mod`.
+
+```sh
+meson setup build-meson
+meson compile -C build-meson
+meson test -C build-meson --print-errorlogs
+```
+
+The stripped CLI is `build-meson/nida`. Use `-Dbuildtype=debug` to retain debug
+symbols. Go uses its standard shared build and module caches. The CLI embeds
+the Git commit and timestamp so consecutive builds of the same revision can
+reuse cached work. Set `VERSION`, `COMMIT`, `DATE`, or `BUILT_BY` to override its
+build metadata.
+
 
 [MIT](./LICENSE)
