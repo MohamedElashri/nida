@@ -60,6 +60,10 @@ The patch, described at its top:
 - fixes integer conversions that CodeQL flags and that go wrong where `int`
   is 32 bits, such as a `toString` radix that truncates before its range
   check.
+- uses goja's ECMAScript `ToUint32` implementation for the narrower
+  conversions, preserving wraparound for numbers outside the range of
+  `int64`. `String.fromCodePoint` checks the numeric value before
+  converting it to a rune.
 
 `scripts/vendorgoja` then adds a build constraint to every file so goja
 builds only on 64-bit platforms (amd64, arm64, mips64, ppc64, riscv64,
@@ -69,12 +73,6 @@ converts `int64` to `int` throughout, which only loses data where
 `int` is 32 bits. Each file carries both `//go:build` and `// +build`
 lines, because CodeQL reads only the second. `loong64` is left out because
 CodeQL does not know it, and would then ignore the whole constraint.
-
-CodeQL still reports goja's ECMAScript `ToInt8`, `ToUint8`, `ToInt16`,
-`ToUint16`, and `ToInt32` functions and its typed-array stores, which
-convert to smaller integer types on purpose: the specification requires
-the value to wrap around. Dismiss those alerts as false positives rather
-than patching them.
 
 goja is not in `go.mod`, so Dependabot does not see it. Instead
 `.github/workflows/goja.yml` checks upstream every Monday, tries the patch,

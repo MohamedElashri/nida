@@ -1039,34 +1039,14 @@ func (r *Runtime) checkObjectCoercible(v Value) {
 	}
 }
 
+// Reducing modulo 2^32 first preserves the low bits for the narrower
+// ECMAScript conversions, including floats outside the int64 range.
 func toInt8(v Value) int8 {
-	v = v.ToNumber()
-	if i, ok := v.(valueInt); ok {
-		return int8(i)
-	}
-
-	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int8(int64(f))
-		}
-	}
-	return 0
+	return int8(toUint32(v))
 }
 
 func toUint8(v Value) uint8 {
-	v = v.ToNumber()
-	if i, ok := v.(valueInt); ok {
-		return uint8(i)
-	}
-
-	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return uint8(int64(f))
-		}
-	}
-	return 0
+	return uint8(toUint32(v))
 }
 
 func toUint8Clamp(v Value) uint8 {
@@ -1109,18 +1089,7 @@ func toUint8Clamp(v Value) uint8 {
 }
 
 func toInt16(v Value) int16 {
-	v = v.ToNumber()
-	if i, ok := v.(valueInt); ok {
-		return int16(i)
-	}
-
-	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int16(int64(f))
-		}
-	}
-	return 0
+	return int16(toUint32(v))
 }
 
 // floatToUint32 implements ECMAScript ToUint32 for float64 values.
@@ -1145,33 +1114,17 @@ func floatToUint32(f float64) uint32 {
 }
 
 func toUint16(v Value) uint16 {
-	v = v.ToNumber()
-	if i, ok := v.(valueInt); ok {
-		return uint16(i)
-	}
-
-	if f, ok := v.(valueFloat); ok {
-		return uint16(floatToUint32(float64(f)))
-	}
-	return 0
+	return uint16(toUint32(v))
 }
 
 func toInt32(v Value) int32 {
-	v = v.ToNumber()
-	if i, ok := v.(valueInt); ok {
-		return int32(i)
-	}
-
-	if f, ok := v.(valueFloat); ok {
-		return int32(floatToUint32(float64(f)))
-	}
-	return 0
+	return int32(toUint32(v))
 }
 
 func toUint32(v Value) uint32 {
 	v = v.ToNumber()
 	if i, ok := v.(valueInt); ok {
-		return uint32(i)
+		return uint32(i & math.MaxUint32)
 	}
 
 	if f, ok := v.(valueFloat); ok {

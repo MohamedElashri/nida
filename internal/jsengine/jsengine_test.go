@@ -81,3 +81,34 @@ func TestPoolInterruptsLongCalls(t *testing.T) {
 		t.Fatalf("pool unusable after timeouts: %v", err)
 	}
 }
+
+func TestJavaScriptIntegerConversions(t *testing.T) {
+	vm := goja.New()
+	for _, tt := range []struct {
+		name string
+		js   string
+		want string
+	}{
+		{"signed byte", `new Int8Array(["255", "-129", "1.9", "1e20"]).join()`, "-1,127,1,0"},
+		{"unsigned byte", `new Uint8Array(["256", "-1", "-1.9", "1e20"]).join()`, "0,255,255,0"},
+		{"signed short", `new Int16Array(["65535", "-32769", "1e20"]).join()`, "-1,32767,0"},
+		{"unsigned short", `new Uint16Array(["65536", "-1", "1e20"]).join()`, "0,65535,0"},
+		{"signed word", `new Int32Array(["4294967295", "-2147483649", "1e20"]).join()`, "-1,2147483647,1661992960"},
+		{"unsigned word", `new Uint32Array(["4294967296", "-1", "1e20"]).join()`, "0,4294967295,1661992960"},
+		{"max code point", `String.fromCodePoint("1114111").codePointAt(0)`, "1114111"},
+		{"invalid code points", `["-1", "1114112", "65.5", "4294967361", "NaN", "Infinity"].every(function (value) {
+			try { String.fromCodePoint(value); } catch (error) { return error instanceof RangeError; }
+			return false;
+		})`, "true"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := vm.RunString(tt.js)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

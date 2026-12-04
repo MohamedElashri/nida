@@ -2,6 +2,17 @@
 
 All notable changes to Nida are documented here.
 
+## [0.8.6] - 2026-12-05
+
+### Security
+* Hardened docs search by rendering result text and highlights as DOM nodes and keeping search URLs on the current origin.
+* Fixed integer wrapping in bundled goja on ARM64 and tightened Unicode code point validation.
+
+### Changed
+* Added compact Meson builds for development and switched Makefile builds to the standard Go caches.
+* Updated minify and parse to 2.25.0, regexp2 to 2.13.2, x/image to 0.48.0, and x/text to 0.44.0.
+* Added contributor guidance and a Ko-fi link in the README.
+
 ## [0.8.5] - 2026-11-09
 
 ### Fixed

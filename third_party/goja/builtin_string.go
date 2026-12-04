@@ -126,20 +126,13 @@ func (r *Runtime) string_fromcodepoint(call FunctionCall) Value {
 	var sb StringBuilder
 	for _, arg := range call.Arguments {
 		num := arg.ToNumber()
-		var c rune
-		if numInt, ok := num.(valueInt); ok {
-			if numInt < 0 || numInt > utf8.MaxRune {
-				panic(r.newErrorf(r.getRangeError(), "Invalid code point %d", numInt))
-			}
-			c = rune(numInt)
-		} else {
-			f := num.ToFloat()
-			if f != math.Trunc(f) || f < 0 || f > utf8.MaxRune {
-				panic(r.newErrorf(r.getRangeError(), "Invalid code point %s", num))
-			}
-			c = rune(f)
+		f := num.ToFloat()
+		codePoint := floatToUint32(f)
+		// The round trip rejects fractions and values that wrapped.
+		if float64(codePoint) != f || codePoint > utf8.MaxRune {
+			panic(r.newErrorf(r.getRangeError(), "Invalid code point %s", num))
 		}
-		sb.WriteRune(c)
+		sb.WriteRune(rune(codePoint))
 	}
 	return sb.String()
 }

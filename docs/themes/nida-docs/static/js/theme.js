@@ -188,10 +188,17 @@
   var entries = null;
   var selected = 0;
 
+  function siteURL(path) {
+    // Set only the path so search data cannot change the URL's origin or scheme.
+    var url = new URL(window.location.origin);
+    url.pathname = path;
+    return url.href;
+  }
+
   function loadIndex(callback) {
     if (entries) return callback();
     var script = document.createElement("script");
-    script.src = dialog.getAttribute("data-index");
+    script.src = siteURL(dialog.getAttribute("data-index"));
     script.onload = function () {
       var docs = (window.searchIndex && window.searchIndex.documentStore.docs) || {};
       entries = Object.keys(docs).map(function (url) {
@@ -212,19 +219,21 @@
     document.head.appendChild(script);
   }
 
-  function escapeHTML(text) {
-    return text.replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  function appendHighlight(element, text, terms) {
+    var alternatives = terms.slice().sort(function (a, b) { return b.length - a.length; }).map(function (term) {
+      return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     });
-  }
-
-  function highlight(text, terms) {
-    var html = escapeHTML(text);
-    terms.forEach(function (term) {
-      var pattern = new RegExp("(" + term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
-      html = html.replace(pattern, "<mark>$1</mark>");
-    });
-    return html;
+    var pattern = new RegExp(alternatives.join("|"), "gi");
+    var start = 0;
+    var match;
+    while ((match = pattern.exec(text)) !== null) {
+      element.appendChild(document.createTextNode(text.slice(start, match.index)));
+      var mark = document.createElement("mark");
+      mark.textContent = match[0];
+      element.appendChild(mark);
+      start = pattern.lastIndex;
+    }
+    element.appendChild(document.createTextNode(text.slice(start)));
   }
 
   // Prefer the description when it mentions a term; otherwise show the
@@ -283,12 +292,22 @@
       var item = document.createElement("li");
       item.className = "search-result";
       var link = document.createElement("a");
-      link.href = basePath + match.entry.url;
+      link.href = siteURL(basePath + match.entry.url);
       link.setAttribute("role", "option");
-      link.innerHTML =
-        (match.entry.section ? '<span class="search-result-section">' + escapeHTML(match.entry.section) + "</span>" : "") +
-        '<span class="search-result-title">' + highlight(match.entry.title, match.terms) + "</span>" +
-        '<span class="search-result-snippet">' + highlight(snippet(match.entry, match.terms), match.terms) + "</span>";
+      if (match.entry.section) {
+        var section = document.createElement("span");
+        section.className = "search-result-section";
+        section.textContent = match.entry.section;
+        link.appendChild(section);
+      }
+      var title = document.createElement("span");
+      title.className = "search-result-title";
+      appendHighlight(title, match.entry.title, match.terms);
+      link.appendChild(title);
+      var summary = document.createElement("span");
+      summary.className = "search-result-snippet";
+      appendHighlight(summary, snippet(match.entry, match.terms), match.terms);
+      link.appendChild(summary);
       link.addEventListener("mousemove", function () {
         select(i);
       });
