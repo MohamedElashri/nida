@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -87,11 +88,31 @@ func Run(ctx context.Context, opts Options) error {
 	return runSiteWatcher(ctx, opts)
 }
 
+var errEventOverflow = errors.New("filesystem event queue overflowed, switching to polling")
+
 func runSiteWatcher(ctx context.Context, opts Options) error {
-	if err := runEventWatcher(ctx, opts); err == nil {
+	err := runEventWatcher(ctx, opts)
+	if err == nil {
 		return nil
 	}
+	return runPollingAfterEventFailure(ctx, opts, err)
+}
 
+func runPollingAfterEventFailure(ctx context.Context, opts Options, err error) error {
+	if errors.Is(err, errEventOverflow) {
+		if opts.OnError != nil {
+			opts.OnError(err)
+		}
+		onReady := opts.OnReady
+		opts.OnReady = func() {
+			if onReady != nil {
+				onReady()
+			}
+			// Polling has taken its initial snapshot. Rebuild to catch the
+			// changes that occurred before that snapshot.
+			opts.OnChange([]string{"."})
+		}
+	}
 	return runPollingWatcher(ctx, opts)
 }
 
