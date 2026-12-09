@@ -50,6 +50,10 @@ func Load(opts Options) (SiteConfig, string, error) {
 		return SiteConfig{}, "", fmt.Errorf("validate config %q: %w", configPath, err)
 	}
 
+	if err := ValidateOutputConfig(absSiteRoot, cfg, configPath); err != nil {
+		return SiteConfig{}, "", fmt.Errorf("validate config %q: %w", configPath, err)
+	}
+
 	return cfg, configPath, nil
 }
 

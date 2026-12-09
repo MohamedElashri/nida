@@ -2,7 +2,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -89,7 +91,7 @@ func Validate(cfg SiteConfig) error {
 	}
 
 	for field, value := range requiredPaths {
-		allowDot := field != "output_dir" && !strings.Contains(field, ".filename")
+		allowDot := field != "output_dir" && field != "static_dir" && !strings.Contains(field, ".filename")
 		if err := safepath.ValidateRelative(field, value, allowDot); err != nil {
 			problems = append(problems, err.Error())
 		}
@@ -134,32 +136,38 @@ func Validate(cfg SiteConfig) error {
 }
 
 // outputOverlaps reports source directories that output_dir would delete.
-// Every build empties output_dir first, so it must not be, hold, or sit
+// A build replaces output_dir, so it must not be, hold, or sit
 // inside a directory the site is built from, or the Git repository.
 func outputOverlaps(cfg SiteConfig) []string {
 	output := cleanSlash(cfg.OutputDir)
 	if output == "" || output == "." {
 		return nil
 	}
-	sources := []struct{ field, dir string }{
-		{"content_dir", cfg.ContentDir},
-		{"template_dir", cfg.TemplateDir},
-		{"static_dir", cfg.StaticDir},
-		{"themes_dir", cfg.ThemesDir},
-		{"data_dir", cfg.DataDir},
-		{"the Git repository", ".git"},
-	}
+
 	var problems []string
-	for _, source := range sources {
+	for _, source := range protectedInputs(cfg) {
 		dir := cleanSlash(source.dir)
 		if dir == "" || dir == "." {
 			continue
 		}
 		if output == dir || within(output, dir) || within(dir, output) {
-			problems = append(problems, "output_dir "+cfg.OutputDir+" overlaps "+source.field+" "+source.dir+": every build deletes output_dir first")
+			problems = append(problems, "output_dir "+cfg.OutputDir+" overlaps "+source.field+" "+source.dir+": a build replaces the output directory")
 		}
 	}
 	return problems
+}
+
+func protectedInputs(cfg SiteConfig) []struct{ field, dir string } {
+	return []struct{ field, dir string }{
+		{"content_dir", cfg.ContentDir},
+		{"template_dir", cfg.TemplateDir},
+		{"static_dir", cfg.StaticDir},
+		{"themes_dir", cfg.ThemesDir},
+		{"data_dir", cfg.DataDir},
+		{"translations", "i18n"},
+		{"archetypes", "archetypes"},
+		{"the Git repository", ".git"},
+	}
 }
 
 func cleanSlash(dir string) string {
@@ -169,4 +177,60 @@ func cleanSlash(dir string) string {
 // within reports whether path is inside dir.
 func within(path, dir string) bool {
 	return strings.HasPrefix(path, dir+"/")
+}
+
+// ValidateOutputConfig protects the selected config and detects filesystem
+// aliases of source directories, including on case-insensitive volumes.
+func ValidateOutputConfig(siteRoot string, cfg SiteConfig, configPath string) error {
+	output, err := safepath.Join(siteRoot, cfg.OutputDir)
+	if err != nil {
+		return err
+	}
+	outputInfo, _ := os.Stat(output)
+	for _, source := range protectedInputs(cfg) {
+		if dir := cleanSlash(source.dir); dir == "" || dir == "." {
+			continue
+		}
+		input, err := safepath.Join(siteRoot, source.dir)
+		if err != nil {
+			return err
+		}
+		inputInfo, _ := os.Stat(input)
+		if pathContainsIdentity(output, inputInfo) || pathContainsIdentity(input, outputInfo) {
+			return fmt.Errorf("output_dir %q overlaps %s %q on disk", cfg.OutputDir, source.field, source.dir)
+		}
+	}
+	rel, err := filepath.Rel(output, configPath)
+	if err == nil && !safepath.Escapes(rel) {
+		return fmt.Errorf("output_dir %q contains the selected config %q", cfg.OutputDir, configPath)
+	}
+	if pathContainsIdentity(configPath, outputInfo) {
+		return fmt.Errorf("output_dir %q contains the selected config %q on disk", cfg.OutputDir, configPath)
+	}
+	actualConfig, err := filepath.EvalSymlinks(configPath)
+	if err != nil {
+		return fmt.Errorf("resolve selected config: %w", err)
+	}
+	if pathContainsIdentity(actualConfig, outputInfo) {
+		return fmt.Errorf("output_dir %q contains the selected config %q on disk", cfg.OutputDir, configPath)
+	}
+	return nil
+}
+
+// Match existing ancestors by identity, not spelling. A missing leaf can
+// still be inside an input directory reached through an alternate path.
+func pathContainsIdentity(path string, target os.FileInfo) bool {
+	if target == nil {
+		return false
+	}
+	for {
+		if info, err := os.Stat(path); err == nil && os.SameFile(info, target) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }

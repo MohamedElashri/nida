@@ -420,6 +420,9 @@ func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {
 		if err := config.Validate(cfg); err != nil {
 			return config.SiteConfig{}, "", fmt.Errorf("invalid command-line override: %w", err)
 		}
+		if err := config.ValidateOutputConfig(opts.siteRoot, cfg, path); err != nil {
+			return config.SiteConfig{}, "", fmt.Errorf("invalid command-line override: %w", err)
+		}
 	}
 	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
 		return config.SiteConfig{}, "", errors.New("server.port must be between 1 and 65535")
