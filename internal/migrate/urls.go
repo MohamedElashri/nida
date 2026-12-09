@@ -68,7 +68,7 @@ func fixURLs(p *Plan, target, mode string) error {
 			p.Report.Add(Manual, f.origin, 0, "The old URL `%s` is not a valid Nida route (%v). Add a redirect for it on your web host.", f.oldURL, err)
 			continue
 		}
-		if sameURL(oldURL, newURL) {
+		if oldURL == newURL {
 			p.Report.URLsKept++
 			continue
 		}
@@ -98,15 +98,16 @@ func fixURLs(p *Plan, target, mode string) error {
 		}
 		if mode == RedirectURLs {
 			aliases := frontmatter.StringList(m.f.doc.Values()["aliases"])
-			if !slices.Contains(aliases, m.oldURL) {
-				aliases = append(aliases, m.oldURL)
+			oldPath := strings.ReplaceAll(m.oldURL, "%", "%25")
+			if !slices.Contains(aliases, oldPath) {
+				aliases = append(aliases, oldPath)
 			}
 			if err := m.f.doc.Set("aliases", aliases); err != nil {
 				return err
 			}
 			p.Report.Add(Changed, m.f.origin, 0, "Page moved to its Nida URL; the old URL redirects there through `aliases`.")
 		} else {
-			if err := m.f.doc.Set("path", m.oldURL); err != nil {
+			if err := m.f.doc.Set("path", strings.ReplaceAll(m.oldURL, "%", "%25")); err != nil {
 				return err
 			}
 			finalURL[m.rel] = m.oldURL
@@ -135,7 +136,7 @@ func servedURLs(target string, cfg config.SiteConfig, pages []content.Page, sect
 	}
 	for _, page := range pages {
 		for _, alias := range page.Aliases {
-			if a, err := route.Page("alias", alias); err == nil {
+			if a, err := route.ExplicitPage("alias", alias); err == nil {
 				taken[a] = "an alias of `" + page.RelativePath + "`"
 			}
 		}
@@ -248,13 +249,4 @@ func cleanOldURL(raw string) (string, error) {
 		raw = "/"
 	}
 	return route.Page("old URL", raw)
-}
-
-func sameURL(a, b string) bool {
-	if a == b {
-		return true
-	}
-	ua, errA := url.PathUnescape(a)
-	ub, errB := url.PathUnescape(b)
-	return errA == nil && errB == nil && ua == ub
 }
