@@ -5,13 +5,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
-)
 
-var hrefPattern = regexp.MustCompile(`(?i)\bhref="(https?://[^"#]+)`)
+	"golang.org/x/net/html"
+)
 
 // Source is one page's rendered HTML.
 type Source struct {
@@ -30,10 +30,28 @@ type Problem struct {
 func Collect(sources []Source) map[string][]string {
 	links := map[string][]string{}
 	for _, source := range sources {
-		for _, match := range hrefPattern.FindAllStringSubmatch(source.HTML, -1) {
-			url := strings.ReplaceAll(match[1], "&amp;", "&")
-			if !slices.Contains(links[url], source.Path) {
-				links[url] = append(links[url], source.Path)
+		tokens := html.NewTokenizer(strings.NewReader(source.HTML))
+		for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
+			if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+				continue
+			}
+			tag := tokens.Token()
+			if tag.Data != "a" && tag.Data != "area" {
+				continue
+			}
+			for _, attr := range tag.Attr {
+				if attr.Key != "href" {
+					continue
+				}
+				href, err := url.Parse(strings.TrimSpace(attr.Val))
+				if err == nil && href.Host != "" && (href.Scheme == "http" || href.Scheme == "https") {
+					href.Fragment, href.RawFragment = "", ""
+					key := href.String()
+					if !slices.Contains(links[key], source.Path) {
+						links[key] = append(links[key], source.Path)
+					}
+				}
+				break
 			}
 		}
 	}
