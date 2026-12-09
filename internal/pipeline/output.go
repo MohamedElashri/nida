@@ -36,7 +36,7 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 			return nil
 		}
 
-		data, err := os.ReadFile(path)
+		data, err := safepath.ReadFile(outputDir, path)
 		if err != nil {
 			return fmt.Errorf("read %q: %w", path, err)
 		}
@@ -46,7 +46,7 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 			return nil
 		}
 
-		if err := os.WriteFile(path, []byte(rewritten), 0o644); err != nil {
+		if err := safepath.WriteFile(outputDir, path, []byte(rewritten)); err != nil {
 			return fmt.Errorf("write %q: %w", path, err)
 		}
 

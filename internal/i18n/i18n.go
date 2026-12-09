@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/themes"
 	"github.com/pelletier/go-toml/v2"
@@ -25,6 +26,11 @@ func Load(siteRoot string, cfg config.SiteConfig) (Translations, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve site root %q: %w", siteRoot, err)
 	}
+	if language := strings.TrimSpace(cfg.Language); language != "" {
+		if err := route.ValidateComponent("language", language); err != nil {
+			return nil, err
+		}
+	}
 	roots, err := themes.Dirs(absSiteRoot, cfg, dirName)
 	if err != nil {
 		return nil, err
@@ -39,15 +45,12 @@ func Load(siteRoot string, cfg config.SiteConfig) (Translations, error) {
 	for _, lang := range languageChain(cfg.Language) {
 		for _, root := range roots {
 			path := filepath.Join(root, lang+".toml")
-			data, err := os.ReadFile(path)
+			data, err := safepath.ReadFile(absSiteRoot, path)
 			if os.IsNotExist(err) {
 				continue
 			}
 			if err != nil {
 				return nil, fmt.Errorf("read translations %q: %w", path, err)
-			}
-			if err := safepath.RejectSymlink(path); err != nil {
-				return nil, fmt.Errorf("check translations %q: %w", path, err)
 			}
 			var table map[string]any
 			if err := toml.Unmarshal(data, &table); err != nil {

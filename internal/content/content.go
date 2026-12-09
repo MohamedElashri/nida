@@ -169,7 +169,7 @@ func synthesizeImplicitSections(pages []Page, sections []Section, cfg config.Sit
 }
 
 func loadSection(contentRoot, sourcePath string, cfg config.SiteConfig) (Section, error) {
-	data, err := os.ReadFile(sourcePath)
+	data, err := safepath.ReadFile(contentRoot, sourcePath)
 	if err != nil {
 		return Section{}, fmt.Errorf("read section file %q: %w", sourcePath, err)
 	}
@@ -216,7 +216,7 @@ func loadSection(contentRoot, sourcePath string, cfg config.SiteConfig) (Section
 // loadPage loads a regular page or, when bundle is true, an index.md page
 // bundle whose sibling files become resources.
 func loadPage(contentRoot, sourcePath string, bundle bool) (Page, error) {
-	data, err := os.ReadFile(sourcePath)
+	data, err := safepath.ReadFile(contentRoot, sourcePath)
 	if err != nil {
 		return Page{}, fmt.Errorf("read page file %q: %w", sourcePath, err)
 	}

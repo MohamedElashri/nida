@@ -121,37 +121,177 @@ func EnsureNoSymlinkPath(root, path string) error {
 	return nil
 }
 
-// CopyFile copies src to dst, creating dst's directory. It refuses to read
-// or write through a symlink.
-func CopyFile(src, dst string) error {
-	if err := RejectSymlink(src); err != nil {
-		return fmt.Errorf("check source file %q: %w", src, err)
+// openRootPath checks policy before using root-relative operations to contain
+// the actual I/O if a path component changes after the check.
+func openRootPath(root, path string) (*os.Root, string, error) {
+	if err := EnsureNoSymlinkPath(root, path); err != nil {
+		return nil, "", err
 	}
-	if err := RejectSymlink(dst); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("check output file %q: %w", dst, err)
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, "", err
 	}
-	in, err := os.Open(src)
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, "", err
+	}
+	rel, err := filepath.Rel(absRoot, absPath)
+	if err != nil {
+		return nil, "", err
+	}
+	handle, err := os.OpenRoot(absRoot)
+	return handle, rel, err
+}
+
+// OpenDirectory opens a directory anchored under root without following links.
+func OpenDirectory(root, path string) (*os.Root, error) {
+	handle, rel, err := openRootPath(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	return openSubdirectory(handle, rel)
+}
+
+// openSubdirectory pins each directory before descending into it. Checking
+// the opened directory's identity closes the window between Lstat and open.
+func openSubdirectory(root *os.Root, rel string) (*os.Root, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("unsafe directory path %q", rel)
+	}
+	current, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	if rel == "." {
+		return current, nil
+	}
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		next, err := openChildDirectory(current, name)
+		_ = current.Close()
+		if err != nil {
+			return nil, err
+		}
+		current = next
+	}
+	return current, nil
+}
+
+func openChildDirectory(root *os.Root, name string) (*os.Root, error) {
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() {
+		return nil, fmt.Errorf("refuse non-directory path %q", name)
+	}
+	child, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	after, err := child.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		_ = child.Close()
+		return nil, fmt.Errorf("directory changed while opening %q", name)
+	}
+	return child, nil
+}
+
+// OpenAt opens a regular file or directory under an already pinned root.
+func OpenAt(root *os.Root, rel string) (*os.File, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("unsafe file path %q", rel)
+	}
+	rel = filepath.Clean(rel)
+	parent, err := openSubdirectory(root, filepath.Dir(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	name := filepath.Base(rel)
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() && !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("refuse non-regular file %q", rel)
+	}
+	file, err := parent.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil || !os.SameFile(before, after) {
+		_ = file.Close()
+		return nil, fmt.Errorf("file changed while opening %q", rel)
+	}
+	return file, nil
+}
+
+// OpenFile opens a regular source file under root.
+func OpenFile(root, path string) (*os.File, error) {
+	handle, rel, err := openRootPath(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	file, err := OpenAt(handle, rel)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, fmt.Errorf("refuse non-regular file %q", path)
+	}
+	return file, nil
+}
+
+func ReadFile(root, path string) ([]byte, error) {
+	file, err := OpenFile(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
+}
+
+func WriteFile(root, path string, data []byte) error {
+	handle, rel, err := openRootPath(root, path)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	return handle.WriteFile(rel, data, 0o644)
+}
+
+// CopyFile copies a regular source file between two roots, creating the
+// destination directory as needed.
+func CopyFile(srcRoot, src, dstRoot, dst string) error {
+	in, err := OpenFile(srcRoot, src)
 	if err != nil {
 		return fmt.Errorf("open source file %q: %w", src, err)
 	}
-	defer func() { _ = in.Close() }()
-
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	defer in.Close()
+	handle, rel, err := openRootPath(dstRoot, dst)
+	if err != nil {
+		return fmt.Errorf("check output file %q: %w", dst, err)
+	}
+	defer handle.Close()
+	if err := handle.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 		return fmt.Errorf("create output directory for %q: %w", dst, err)
 	}
-
-	out, err := os.Create(dst)
+	out, err := handle.Create(rel)
 	if err != nil {
 		return fmt.Errorf("create output file %q: %w", dst, err)
 	}
-	defer func() { _ = out.Close() }()
-
-	if _, err := io.Copy(out, in); err != nil {
-		return fmt.Errorf("copy %q to %q: %w", src, dst, err)
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return fmt.Errorf("copy %q to %q: %w", src, dst, copyErr)
 	}
-
-	if err := out.Close(); err != nil {
-		return fmt.Errorf("close output file %q: %w", dst, err)
+	if closeErr != nil {
+		return fmt.Errorf("close output file %q: %w", dst, closeErr)
 	}
 	return nil
 }

@@ -153,7 +153,10 @@ func buildIncremental(opts commandOptions, previous buildResult, changedPaths []
 			return buildResult{}, err
 		}
 
-		info, statErr := os.Stat(fullPath)
+		if err := safepath.EnsureNoSymlinkPath(absSiteRoot, fullPath); err != nil {
+			return buildResult{}, err
+		}
+		info, statErr := os.Lstat(fullPath)
 		if statErr != nil {
 			if os.IsNotExist(statErr) {
 				removedByRelPath[relPath] = true

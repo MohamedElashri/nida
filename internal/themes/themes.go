@@ -108,7 +108,7 @@ func load(themesRoot, name string) (Theme, error) {
 	// config.toml is optional; a theme without one extends nothing.
 	var theme Theme
 	configPath := filepath.Join(themePath, "config.toml")
-	data, err := os.ReadFile(configPath)
+	data, err := safepath.ReadFile(themesRoot, configPath)
 	if err != nil && !os.IsNotExist(err) {
 		return Theme{}, fmt.Errorf("read theme config %q: %w", configPath, err)
 	}
