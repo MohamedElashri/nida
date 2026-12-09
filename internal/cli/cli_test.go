@@ -823,3 +823,33 @@ func TestRebuildPublishesFreshAssetTree(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPreservesBundleHTMLWithLocalAssets(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(raw, []byte("\n[pipeline]\nfingerprint = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join("posts", "content-model")
+	body := `<link rel="stylesheet" href="site.css">`
+	for name, content := range map[string]string{"detail.html": body, "site.css": "body { color: red }"} {
+		if err := os.WriteFile(filepath.Join(dir, "content", bundle, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "public", bundle, "detail.html"))
+	if err != nil || string(got) != body {
+		t.Fatalf("bundle HTML was changed: %q, %v", got, err)
+	}
+}

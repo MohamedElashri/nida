@@ -319,7 +319,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, outputDir); err != nil {
 		return writeCommandError(stderr, fmt.Errorf("check output dir: %w", err))
 	}
-	instance, err := server.Start(ctx, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
+	instance, err := server.Start(ctx, absSiteRoot, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
@@ -364,18 +364,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	return buildAndPublish(opts.siteRoot, cfg, path)
-}
-
-func buildAndPublish(siteRoot string, cfg config.SiteConfig, path string) (buildResult, error) {
-	result, err := renderBuildState(siteRoot, cfg, path)
-	if err != nil {
-		return buildResult{}, err
-	}
-	if err := publishSite(siteRoot, result); err != nil {
-		return buildResult{}, err
-	}
-	return result, nil
+	return publishSite(opts.siteRoot, cfg, path)
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {

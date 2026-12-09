@@ -30,3 +30,6 @@ third_party/js/node_modules/
 !internal/migrate/testdata/**
 
 /build-meson/
+
+# Output publication state
+.nida-build-*/

@@ -57,6 +57,8 @@ nida build ./my-site
 nida build --site ./my-site
 ```
 
+Nida stages output next to the destination and replaces it after the build succeeds. It keeps publication state in a sibling named `.nida-build-<output-name>` so the next build can recover if a process stops during replacement.
+
 Flags:
 
 - `--site`, `-s`: site root directory, also accepted as the first argument

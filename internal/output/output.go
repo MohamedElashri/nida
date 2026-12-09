@@ -203,6 +203,12 @@ func ValidateWritePlan(siteRoot string, cfg config.SiteConfig, pages []render.Pa
 }
 
 func outputDirectory(siteRoot string, cfg config.SiteConfig) (string, error) {
+	if err := safepath.ValidateRelative("output directory", cfg.OutputDir, false); err != nil {
+		return "", err
+	}
+	if reservedPublicationPath(cfg.OutputDir) {
+		return "", fmt.Errorf("output directory %q overlaps publication state", cfg.OutputDir)
+	}
 	absSiteRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return "", fmt.Errorf("resolve site root %q: %w", siteRoot, err)
@@ -213,6 +219,13 @@ func outputDirectory(siteRoot string, cfg config.SiteConfig) (string, error) {
 	}
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, outputDir); err != nil && !os.IsNotExist(err) {
 		return "", fmt.Errorf("check output directory %q: %w", cfg.OutputDir, err)
+	}
+	if info, err := os.Lstat(outputDir); err == nil {
+		if !info.IsDir() {
+			return "", fmt.Errorf("output path %q must be a directory", outputDir)
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	return outputDir, nil
 }

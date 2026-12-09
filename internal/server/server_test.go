@@ -134,7 +134,7 @@ func FileHandler(outputDir string) (http.Handler, error) {
 }
 
 func fileHandler(outputDir string, injectLiveReload bool, reloader *reloadBroker) (http.Handler, error) {
-	return fileHandlerWithBasePath(outputDir, "", injectLiveReload, reloader)
+	return fileHandlerWithBasePath(filepath.Dir(outputDir), outputDir, "", injectLiveReload, reloader)
 }
 
 func TestWithBasePathStripsDecodedBasePath(t *testing.T) {
@@ -177,4 +177,40 @@ func TestFileHandlerDoesNotListDirectories(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected the file itself to be served, got %d", rec.Code)
 	}
+}
+
+func TestFileHandlerPinsOutputForEachRequest(t *testing.T) {
+	siteRoot := t.TempDir()
+	outputDir := filepath.Join(siteRoot, "public")
+	if err := os.Mkdir(outputDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(outputDir, "index.html"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first tree")
+	handler, err := fileHandlerWithBasePath(siteRoot, outputDir, "", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBody := func(want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Fatalf("got %d %q, want %q", rec.Code, rec.Body.String(), want)
+		}
+	}
+	assertBody("first tree")
+	if err := os.Rename(outputDir, filepath.Join(siteRoot, "previous")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(outputDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("replacement tree")
+	assertBody("replacement tree")
 }

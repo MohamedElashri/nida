@@ -7,7 +7,7 @@ func TestRewriteHTMLPreservesBasePath(t *testing.T) {
 		"style.css": "style.12345678.css",
 	}
 
-	got := rewriteHTML(`<link rel="stylesheet" href="/nida/style.css">`, manifest, "/nida")
+	got := rewriteHTML(`<link rel="stylesheet" href="/nida/style.css">`, manifest, "/nida", "index.html")
 	want := `<link rel="stylesheet" href="/nida/style.12345678.css">`
 	if got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
@@ -20,7 +20,7 @@ func TestRewriteHTMLRewritesSrcsetCandidates(t *testing.T) {
 		"images/photo.768w.jpg": "images/photo.bbbbbbbb.jpg",
 	}
 
-	got := rewriteHTML(`<img src="/nida/images/photo.jpg" srcset="/nida/images/photo.480w.jpg 480w, /nida/images/photo.768w.jpg 768w">`, manifest, "/nida")
+	got := rewriteHTML(`<img src="/nida/images/photo.jpg" srcset="/nida/images/photo.480w.jpg 480w, /nida/images/photo.768w.jpg 768w">`, manifest, "/nida", "index.html")
 	want := `<img src="/nida/images/photo.jpg" srcset="/nida/images/photo.aaaaaaaa.jpg 480w, /nida/images/photo.bbbbbbbb.jpg 768w">`
 	if got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
@@ -32,7 +32,7 @@ func TestRewriteHTMLRewritesPictureSourceSrcset(t *testing.T) {
 		"images/photo.480w.jpg": "images/photo.aaaaaaaa.jpg",
 	}
 
-	got := rewriteHTML(`<source srcset="/images/photo.480w.jpg 480w">`, manifest, "")
+	got := rewriteHTML(`<source srcset="/images/photo.480w.jpg 480w">`, manifest, "", "index.html")
 	want := `<source srcset="/images/photo.aaaaaaaa.jpg 480w">`
 	if got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
@@ -44,7 +44,7 @@ func TestRewriteHTMLRewritesFontPreload(t *testing.T) {
 		"fonts/site.woff2": "fonts/site.12345678.woff2",
 	}
 
-	got := rewriteHTML(`<link rel="preload" href="/fonts/site.woff2" as="font" type="font/woff2" crossorigin>`, manifest, "")
+	got := rewriteHTML(`<link rel="preload" href="/fonts/site.woff2" as="font" type="font/woff2" crossorigin>`, manifest, "", "index.html")
 	want := `<link rel="preload" href="/fonts/site.12345678.woff2" as="font" type="font/woff2" crossorigin>`
 	if got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
@@ -56,7 +56,7 @@ func TestRewriteHTMLLeavesExternalAssets(t *testing.T) {
 		"style.css": "style.12345678.css",
 	}
 
-	got := rewriteHTML(`<link rel="stylesheet" href="https://cdn.example.com/style.css">`, manifest, "")
+	got := rewriteHTML(`<link rel="stylesheet" href="https://cdn.example.com/style.css">`, manifest, "", "index.html")
 	want := `<link rel="stylesheet" href="https://cdn.example.com/style.css">`
 	if got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
@@ -66,9 +66,21 @@ func TestRewriteHTMLLeavesExternalAssets(t *testing.T) {
 func TestRewriteHTMLMatchesOnlyTheBasePath(t *testing.T) {
 	manifest := Manifest{"css/main.css": "css/main.2708d73b.css"}
 
-	got := rewriteHTML(`<link href="/sub/css/main.css"><link href="/blog/css/main.css">`, manifest, "/blog")
+	got := rewriteHTML(`<link href="/sub/css/main.css"><link href="/blog/css/main.css">`, manifest, "/blog", "index.html")
 	want := `<link href="/sub/css/main.css"><link href="/blog/css/main.2708d73b.css">`
 	if got != want {
+		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteHTMLResolvesReferencesFromTheirDocument(t *testing.T) {
+	manifest := Manifest{
+		"site.css":               "site.root.css",
+		"posts/images/cover.jpg": "posts/images/cover.hashed.jpg",
+	}
+	html := `<link href="site.css"><link href="../../site.css"><img src="../images/cover.jpg">`
+	want := `<link href="site.css"><link href="../../site.root.css"><img src="../images/cover.hashed.jpg">`
+	if got := rewriteHTML(html, manifest, "", "posts/example/index.html"); got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
 	}
 }
