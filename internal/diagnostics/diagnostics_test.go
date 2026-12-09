@@ -60,8 +60,19 @@ func TestCheckImagesResolvesPublishedPaths(t *testing.T) {
 	document := site.ResolveReference(&url.URL{Path: "posts/first/"})
 	source := `<base href="../../shared/"><img src="local%20photo.png"><img src="/blog/theme/logo.svg"><img src="missing.png?v=2"><img src="https://cdn.example.net/image.png">`
 	files := map[string]bool{"shared/local photo.png": true, "theme/logo.svg": true}
-	issues := CheckImages(site, document, source, func(path string) bool { return files[path] })
+	issues := CheckImages(site, document, source, func(path string) bool { return files[path] }, false)
 	if len(issues) != 1 || !strings.Contains(issues[0].Message, "shared/missing.png") {
 		t.Fatalf("unexpected image issues: %+v", issues)
+	}
+}
+
+func TestCheckImagesChecksResponsiveAssetsAndErrorPageURLs(t *testing.T) {
+	site := &url.URL{Scheme: "https", Host: "example.com"}
+	page := site.ResolveReference(&url.URL{Path: "/404.html"})
+	source := "<picture><source srcset=\"/missing.png 2x\"><img src=\"okay.png\" srcset=\"/okay.png 1x, data:image/png;base64,abc 2x\"></picture>"
+	issues := CheckImages(site, page, source, func(path string) bool { return path == "okay.png" }, true)
+	if len(issues) != 2 || !strings.Contains(issues[0].Message, "missing.png") ||
+		!strings.Contains(issues[1].Message, "root-relative") {
+		t.Fatalf("unexpected diagnostics: %+v", issues)
 	}
 }

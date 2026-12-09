@@ -5,32 +5,66 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
-// DocumentBase returns the URL against which the document's relative URLs
-// resolve. The first base element with an href takes precedence.
+// DocumentBase returns the URL against which the document's relative URLs resolve.
 func DocumentBase(source string, document *url.URL) *url.URL {
-	tokens := html.NewTokenizer(strings.NewReader(source))
-	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
-		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
-			continue
-		}
-		tag := tokens.Token()
-		if tag.Data != "base" {
-			continue
-		}
-		for _, attr := range tag.Attr {
-			if attr.Key != "href" {
-				continue
-			}
-			base, err := url.Parse(strings.TrimSpace(attr.Val))
-			if err != nil {
-				return document
-			}
-			return document.ResolveReference(base)
-		}
+	if ref := BaseReference(source); ref != nil {
+		return document.ResolveReference(ref)
 	}
 	return document
+}
+
+// BaseReference returns the first active HTML base URL. A template's
+// contents belong to a separate document fragment.
+func BaseReference(source string) *url.URL {
+	root, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		return nil
+	}
+	for node := range documentElements(root) {
+		if node.Namespace != "" || node.DataAtom != atom.Base {
+			continue
+		}
+		for _, attr := range node.Attr {
+			if attr.Key == "href" {
+				base, err := url.Parse(strings.TrimSpace(attr.Val))
+				if err != nil || base.Scheme == "data" || base.Scheme == "javascript" {
+					return nil
+				}
+				return base
+			}
+		}
+	}
+	return nil
+}
+
+func documentElements(root *html.Node) func(func(*html.Node) bool) {
+	return func(yield func(*html.Node) bool) {
+		for node := root.FirstChild; node != nil; {
+			if node.Type == html.ElementNode && !yield(node) {
+				return
+			}
+			if node.FirstChild != nil && (node.Namespace != "" || node.DataAtom != atom.Template) {
+				node = node.FirstChild
+				continue
+			}
+			for node != root && node.NextSibling == nil {
+				node = node.Parent
+			}
+			if node == root {
+				return
+			}
+			node = node.NextSibling
+		}
+	}
+}
+
+// IsDocumentRelative reports whether changing the document path can
+// change the URL to which this reference resolves.
+func IsDocumentRelative(ref *url.URL) bool {
+	return ref == nil || !ref.IsAbs() && ref.Host == "" && !strings.HasPrefix(ref.Path, "/")
 }
 
 // OutputPath maps a resolved same-origin URL under the site's base path to a

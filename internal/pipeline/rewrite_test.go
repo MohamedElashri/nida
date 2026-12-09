@@ -120,3 +120,12 @@ func TestRewriteHTMLUsesTheFirstBaseWithAnHref(t *testing.T) {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, source)
 	}
 }
+
+func TestRewriteHTMLIgnoresTemplateBaseAndRewritesSameOriginAbsoluteURLs(t *testing.T) {
+	manifest := Manifest{"style.css": "style.local.css", "shared/style.css": "shared/style.shared.css"}
+	source := "<template><base href=\"/shared/\"></template><link href=\"style.css\"><link href=\"https://example.com/style.css?rev=1#main\">"
+	want := "<template><base href=\"/shared/\"></template><link href=\"style.local.css\"><link href=\"https://example.com/style.local.css?rev=1#main\">"
+	if got := rewriteHTML(source, manifest, "https://example.com/", "index.html"); got != want {
+		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
+	}
+}
