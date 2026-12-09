@@ -50,7 +50,7 @@ func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, s
 	excluded := map[string]bool{outputRoot: true, stagingRoot: true}
 	if scanPublicationState {
 		for _, name := range []string{
-			cfg.TemplateDir, cfg.StaticDir, cfg.ThemesDir, cfg.DataDir, "i18n", "archetypes", ".git", ".hg", ".svn",
+			cfg.TemplateDir, cfg.StaticDir, cfg.ThemesDir, cfg.DataDir, "i18n", "archetypes",
 		} {
 			dir, err := safepath.Join(contentRoot, name)
 			if err != nil {
@@ -75,6 +75,10 @@ func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, s
 				return fs.SkipDir
 			}
 			if scanPublicationState && path != contentRoot {
+				switch d.Name() {
+				case ".git", ".hg", ".svn":
+					return fs.SkipDir
+				}
 				if strings.HasPrefix(d.Name(), safepath.PublicationStatePrefix) && safepath.IsPublicationState(contentRoot, path) {
 					return fs.SkipDir
 				}
