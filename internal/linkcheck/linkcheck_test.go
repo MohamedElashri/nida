@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
 
@@ -35,5 +36,18 @@ func TestCollectAndCheck(t *testing.T) {
 	problems := Check(context.Background(), links, server.Client())
 	if len(problems) != 1 || problems[0].URL != server.URL+"/missing" || problems[0].Message != "HTTP 404" {
 		t.Fatalf("unexpected problems %+v", problems)
+	}
+}
+
+func TestPublicAddress(t *testing.T) {
+	for _, address := range []string{"8.8.8.8", "2606:4700:4700::1111"} {
+		if !publicAddress(netip.MustParseAddr(address)) {
+			t.Errorf("public address rejected: %s", address)
+		}
+	}
+	for _, address := range []string{"127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.1.1", "::ffff:127.0.0.1", "::1", "fc00::1", "64:ff9b::1"} {
+		if publicAddress(netip.MustParseAddr(address)) {
+			t.Errorf("non-public address accepted: %s", address)
+		}
 	}
 }

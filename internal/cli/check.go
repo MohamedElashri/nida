@@ -43,7 +43,9 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 			sources = append(sources, linkcheck.Source{Path: page.RelativePath, HTML: page.BodyHTML})
 		}
 		links := linkcheck.Collect(sources)
-		problems := linkcheck.Check(context.Background(), links, nil)
+		client := linkcheck.NewClient(opts.allowPrivateLinks)
+		defer client.CloseIdleConnections()
+		problems := linkcheck.Check(context.Background(), links, client)
 		for _, problem := range problems {
 			_, _ = fmt.Fprintf(stderr, "%s %s: %s (in %v)\n", colorsFor(stderr).error("broken link:"), problem.URL, problem.Message, problem.Pages)
 		}

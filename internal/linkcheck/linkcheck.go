@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 var hrefPattern = regexp.MustCompile(`(?i)\bhref="(https?://[^"#]+)`)
@@ -45,7 +44,7 @@ func Collect(sources []Source) map[string][]string {
 // first and falls back to GET, since some servers reject HEAD.
 func Check(ctx context.Context, links map[string][]string, client *http.Client) []Problem {
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = NewClient(false)
 	}
 	urls := make([]string, 0, len(links))
 	for url := range links {

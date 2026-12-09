@@ -33,14 +33,15 @@ func Run(args []string) int {
 }
 
 type commandOptions struct {
-	siteRoot   string
-	configPath string
-	drafts     bool
-	future     bool
-	port       int
-	baseURL    string
-	outputDir  string
-	external   bool
+	siteRoot          string
+	configPath        string
+	drafts            bool
+	future            bool
+	port              int
+	baseURL           string
+	outputDir         string
+	external          bool
+	allowPrivateLinks bool
 }
 
 type initOptions struct {
@@ -268,9 +269,13 @@ func parseCheckFlags(args []string) (commandOptions, error) {
 	fs.BoolVar(&opts.future, "future", false, "include future-dated content")
 	fs.BoolVar(&opts.future, "f", false, "include future-dated content")
 	fs.BoolVar(&opts.external, "external", false, "also check external links over the network")
+	fs.BoolVar(&opts.allowPrivateLinks, "allow-private-links", false, "allow the external check to contact private networks")
 
 	if err := parseSiteArgs(fs, &opts, args); err != nil {
 		return commandOptions{}, err
+	}
+	if opts.allowPrivateLinks && !opts.external {
+		return commandOptions{}, errors.New("--allow-private-links requires --external")
 	}
 	return opts, nil
 }
@@ -442,7 +447,7 @@ func writeUsage(w io.Writer) {
   nida new [-s PATH] [--site PATH] [-c PATH] [--config PATH] CONTENT_PATH
   nida serve [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [-p PORT] [--port PORT]
   nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR]
-  nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external]
+  nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external [--allow-private-links]]
   nida migrate [--from NAME] [--urls keep|redirect] [-n] [--dry-run] [--no-check] SOURCE DEST
   nida version
 
