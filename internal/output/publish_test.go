@@ -115,3 +115,20 @@ func TestPublicationRejectsSourceInsideRecoveryState(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPublicationRejectsAliasOfRecoveryState(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	state := filepath.Join(root, publicationState(cfg.OutputDir))
+	source := filepath.Join(state, "previous")
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = "data-alias"
+	if err := os.Symlink(source, filepath.Join(root, cfg.DataDir)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := CheckPlan(root, cfg, ""); err == nil || !strings.Contains(err.Error(), "data_dir") {
+		t.Fatalf("check should reject an alias of recovery state: %v", err)
+	}
+}
