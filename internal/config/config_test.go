@@ -347,3 +347,31 @@ func TestLoadRejectsCaseAliasOnCaseInsensitiveVolumes(t *testing.T) {
 		t.Fatalf("expected a filesystem overlap error, got %v", err)
 	}
 }
+
+func TestLoadImageEncodingOptions(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `
+base_url = "https://example.com/"
+title = "Image encoding"
+[pipeline.images]
+resize_filter = " APPROX_BILINEAR "
+png_compression = " Fast "
+png_compresion = "unknown key"
+`)
+	cfg, _, err := Load(Options{SiteRoot: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img := cfg.Pipeline.Images; img.ResizeFilter != ImageFilterApproxBilinear || img.PNGCompression != PNGCompressionFast {
+		t.Fatalf("image settings were not normalized: %+v", img)
+	}
+	if warnings := strings.Join(cfg.Warnings, "\n"); !strings.Contains(warnings, "png_compresion") || strings.Contains(warnings, "resize_filter") || strings.Contains(warnings, "png_compression") {
+		t.Fatalf("unexpected warnings: %v", cfg.Warnings)
+	}
+	cfg.Pipeline.Images.ResizeFilter = "nearest"
+	cfg.Pipeline.Images.PNGCompression = "maximum"
+	err = Validate(cfg)
+	if err == nil || !strings.Contains(err.Error(), "resize_filter") || !strings.Contains(err.Error(), "png_compression") {
+		t.Fatalf("invalid encoding options were accepted: %v", err)
+	}
+}

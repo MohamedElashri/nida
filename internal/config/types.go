@@ -142,7 +142,17 @@ func (p PipelineConfig) Active() bool {
 	return p.Fingerprint || p.MinifyCSS || p.MinifyJS || p.Images.Enabled || p.SCSS.Enabled
 }
 
+const (
+	ImageFilterCatmullRom     = "catmull_rom"
+	ImageFilterBilinear       = "bilinear"
+	ImageFilterApproxBilinear = "approx_bilinear"
+	PNGCompressionDefault     = "default"
+	PNGCompressionFast        = "fast"
+)
+
 type ImageConfig struct {
+	ResizeFilter   string                       `toml:"resize_filter"`
+	PNGCompression string                       `toml:"png_compression"`
 	ReferencedOnly bool                         `toml:"referenced_only"`
 	Enabled        bool                         `toml:"enabled"`
 	Widths         []int                        `toml:"widths"`

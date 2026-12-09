@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -29,7 +30,7 @@ func TestImageBatchPublishesSingleWidthSourcesInOrder(t *testing.T) {
 		if err := png.Encode(&input, source); err != nil {
 			t.Fatal(err)
 		}
-		if err := png.Encode(&want, ScaleImage(source, 2, 2)); err != nil {
+		if err := NewImageEncoder(cfg.Pipeline.Images).Resize(context.Background(), &want, source, 2, 2, "png"); err != nil {
 			t.Fatal(err)
 		}
 		err := batch.add(input.Bytes(), name, name, true, false, func(path, _ string, body io.Reader) error {

@@ -15,7 +15,7 @@ func TestImageVariantCachePersistsAndRejectsDamage(t *testing.T) {
 	}
 	defer root.Close()
 
-	key := imageVariantKey([]byte("image input"), []int{320}, 85)
+	key := imageVariantKey([]byte("image input"), []int{320}, ImageEncoder{quality: 85})
 	payload := []byte{1, 2, 3}
 	cache := &ImageVariantCache{
 		entries: map[variantKey][]imageVariant{key: {{width: 320, data: payload}}},
@@ -56,8 +56,8 @@ func TestImageVariantCacheDiscardsUnusedEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	keep := imageVariantKey([]byte("keep"), []int{320}, 85)
-	discard := imageVariantKey([]byte("discard"), []int{320}, 85)
+	keep := imageVariantKey([]byte("keep"), []int{320}, ImageEncoder{quality: 85})
+	discard := imageVariantKey([]byte("discard"), []int{320}, ImageEncoder{quality: 85})
 	cache := &ImageVariantCache{
 		entries: map[variantKey][]imageVariant{
 			keep:    {{width: 320, data: []byte{1}}},

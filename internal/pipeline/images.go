@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/gif"
@@ -25,11 +26,6 @@ const (
 	MaxImageBytes     = 50 << 20
 )
 
-// ScaleImage resizes src to exactly width by height.
-func ScaleImage(src image.Image, width, height int) image.Image {
-	return scaleImage(opaqueFastPath(src), width, height)
-}
-
 func opaqueFastPath(src image.Image) image.Image {
 	if opaque, ok := src.(*image.NRGBA); ok && opaque.Opaque() {
 		// With full alpha the layouts and pixel values are identical. Use
@@ -39,27 +35,79 @@ func opaqueFastPath(src image.Image) image.Image {
 	return src
 }
 
-func scaleImage(src image.Image, width, height int) image.Image {
+func scaleImage(src image.Image, width, height int, filter draw.Interpolator) image.Image {
 	resized := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(resized, resized.Bounds(), src, src.Bounds(), draw.Over, nil)
+	filter.Scale(resized, resized.Bounds(), src, src.Bounds(), draw.Over, nil)
 	return resized
 }
 
-// Encode writes img as JPEG, PNG, or GIF.
-func Encode(w io.Writer, img image.Image, format string, quality int) error {
-	if quality <= 0 || quality > 100 {
-		quality = 85
+// ImageEncoder applies the site's resize filter and format-specific settings.
+type ImageEncoder struct {
+	filterName string
+	filter     draw.Interpolator
+	quality    int
+	png        png.CompressionLevel
+}
+
+func NewImageEncoder(cfg config.ImageConfig) ImageEncoder {
+	encoder := ImageEncoder{filter: draw.CatmullRom, quality: cfg.Quality}
+	switch cfg.ResizeFilter {
+	case config.ImageFilterBilinear:
+		encoder.filterName, encoder.filter = cfg.ResizeFilter, draw.BiLinear
+	case config.ImageFilterApproxBilinear:
+		encoder.filterName, encoder.filter = cfg.ResizeFilter, draw.ApproxBiLinear
+	}
+	if cfg.PNGCompression == config.PNGCompressionFast {
+		encoder.png = png.BestSpeed
+	}
+	return encoder
+}
+
+// CacheSuffix identifies settings that change the bytes with the same source,
+// dimensions and JPEG quality. The default retains existing cache keys and URLs.
+func (e ImageEncoder) CacheSuffix(format string) string {
+	suffix := ""
+	if e.filterName != "" {
+		suffix = "/" + e.filterName
+	}
+	if e.png == png.BestSpeed && (format == "" || format == "png") {
+		suffix += "/png_fast"
+	}
+	return suffix
+}
+
+func (e ImageEncoder) Resize(ctx context.Context, w io.Writer, src image.Image, width, height int, format string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	resized := scaleImage(opaqueFastPath(src), width, height, e.filter)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	switch format {
 	case "jpeg":
-		return jpeg.Encode(w, img, &jpeg.Options{Quality: quality})
+		quality := e.quality
+		if quality <= 0 || quality > 100 {
+			quality = 85
+		}
+		return jpeg.Encode(w, resized, &jpeg.Options{Quality: quality})
 	case "png":
-		return png.Encode(w, img)
+		return (&png.Encoder{CompressionLevel: e.png}).Encode(w, resized)
 	case "gif":
-		return gif.Encode(w, img, nil)
+		return gif.Encode(w, resized, nil)
 	default:
 		return fmt.Errorf("unsupported image format %q", format)
 	}
+}
+
+// scratchBytes accounts for one destination and, for the kernel filters,
+// the four-channel float64 intermediate across the source's full height.
+func (e ImageEncoder) scratchBytes(sourceWidth, sourceHeight, width int) int64 {
+	if e.filterName != config.ImageFilterApproxBilinear {
+		return 36 * int64(width) * int64(sourceHeight)
+	}
+	height := max(1, int64(sourceHeight)*int64(width)/int64(sourceWidth))
+	return 4 * int64(width) * height
 }
 
 // ResizeVariants writes name.<width>w.ext variants of a bundle image into
@@ -84,17 +132,14 @@ type imageVariant struct {
 	data  []byte
 }
 
-// Catmull-Rom uses one four-channel float64 intermediate per source
-// row and destination column. Bound overlapping resize allocations, and
-// always leave room to process one image at a time.
-func imageVariantWorkers(sourceHeight int, widths []int) int {
+// Keep simultaneous resize allocations bounded, with room for one image
+// even when its largest derivative exceeds the scratch budget.
+func imageVariantWorkers(header image.Config, widths []int, encoder ImageEncoder) int {
 	if len(widths) < 2 {
 		return 1
 	}
 	const scratchBudget = 192 << 20
-	// A derivative cannot be taller than its source. Its RGBA destination
-	// therefore adds at most another four bytes to each intermediate.
-	perVariant := int64(widths[len(widths)-1]) * int64(sourceHeight) * 36
+	perVariant := encoder.scratchBytes(header.Width, header.Height, widths[len(widths)-1])
 	return max(1, min(runtime.GOMAXPROCS(0), 4, int(scratchBudget/perVariant)))
 }
 

@@ -50,9 +50,9 @@ var imageCacheStamp = sync.OnceValue(func() []byte {
 	return []byte(fmt.Sprintf("nida image variants v1\n%s %s %s %s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH, version))
 })
 
-func imageVariantKey(data []byte, widths []int, quality int) variantKey {
+func imageVariantKey(data []byte, widths []int, encoder ImageEncoder) variantKey {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%d/%v\x00", quality, widths)
+	_, _ = fmt.Fprintf(h, "%d/%v%s\x00", encoder.quality, widths, encoder.CacheSuffix(""))
 	_, _ = h.Write(data)
 	var key variantKey
 	h.Sum(key[:0])

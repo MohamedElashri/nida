@@ -113,7 +113,7 @@ Image processing supports PNG, JPEG, GIF, and WebP detection, with resized outpu
 
 The pipeline generates the union of `pipeline.images.widths` and all `pipeline.images.presets.<name>.widths`. Target widths greater than or equal to the original width are skipped. In `referenced_only` mode, the CLI filters the same width set against rendered image references before processing assets and rewriting fingerprints.
 
-For cold image work, Nida can process independent sources that each need one derivative in a memory-bounded batch. Sources that need several derivatives use parallel width processing. Assets enter the output plan in a deterministic order.
+For cold image work, Nida can process independent sources that each need one derivative in a memory-bounded batch. Sources that need several derivatives use parallel width processing. Assets enter the output plan in a deterministic order. Image derivative cache keys include the resize filter and PNG compression settings so a settings change regenerates affected variants.
 
 Templates can use the same presets:
 

@@ -29,6 +29,8 @@ func normalize(cfg *SiteConfig) {
 	cfg.Search.Filename = cleanRelativePath(cfg.Search.Filename)
 	cfg.Pipeline.SCSS.EntryDir = cleanRelativePath(cfg.Pipeline.SCSS.EntryDir)
 	cfg.Server.Host = strings.TrimSpace(cfg.Server.Host)
+	cfg.Pipeline.Images.ResizeFilter = strings.ToLower(strings.TrimSpace(cfg.Pipeline.Images.ResizeFilter))
+	cfg.Pipeline.Images.PNGCompression = strings.ToLower(strings.TrimSpace(cfg.Pipeline.Images.PNGCompression))
 	for name, preset := range cfg.Pipeline.Images.Presets {
 		preset.Sizes = strings.TrimSpace(preset.Sizes)
 		cfg.Pipeline.Images.Presets[strings.TrimSpace(name)] = preset

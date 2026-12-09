@@ -20,7 +20,7 @@ import (
 type ImageBatch struct {
 	opts    EmitOptions
 	widths  []int
-	quality int
+	encoder ImageEncoder
 	jobs    []imageJob
 	memory  int64
 }
@@ -40,7 +40,7 @@ type imageJob struct {
 }
 
 func NewImageBatch(cfg config.SiteConfig, opts EmitOptions) *ImageBatch {
-	return &ImageBatch{opts: opts, widths: imageTargetWidths(cfg.Pipeline.Images), quality: cfg.Pipeline.Images.Quality}
+	return &ImageBatch{opts: opts, widths: imageTargetWidths(cfg.Pipeline.Images), encoder: NewImageEncoder(cfg.Pipeline.Images)}
 }
 
 func (b *ImageBatch) AddBundle(root, src, rel string, emit EmitFile) error {
@@ -82,7 +82,7 @@ func (b *ImageBatch) add(data []byte, rel, source string, strict, planOnly bool,
 	}
 	job := imageJob{rel: rel, source: source, emit: emit, data: data, strict: strict, planOnly: planOnly}
 	if cache := b.opts.ImageCache; cache != nil {
-		job.key = imageVariantKey(data, widths, b.quality)
+		job.key = imageVariantKey(data, widths, b.encoder)
 		if cache.used != nil {
 			cache.used[job.key] = true
 		}
@@ -119,7 +119,7 @@ func (b *ImageBatch) add(data []byte, rel, source string, strict, planOnly bool,
 		}
 		return b.runOne(job)
 	}
-	memory := job.estimatedMemory()
+	memory := job.estimatedMemory(b.encoder)
 	if b.memory+memory > imageBatchBudget {
 		if err := b.Flush(); err != nil {
 			return err
@@ -138,11 +138,11 @@ func (b *ImageBatch) add(data []byte, rel, source string, strict, planOnly bool,
 
 // estimatedMemory covers the compressed source, decoded pixels, the
 // resize intermediate, and space to retain the encoded result until emission.
-func (j imageJob) estimatedMemory() int64 {
+func (j imageJob) estimatedMemory(encoder ImageEncoder) int64 {
 	width, height := int64(j.header.Width), int64(j.header.Height)
 	target := int64(j.widths[0])
 	return int64(cap(j.data)) + 8*width*height +
-		36*height*target + 8*target*max(1, height*target/width)
+		encoder.scratchBytes(j.header.Width, j.header.Height, int(target)) + 8*target*max(1, height*target/width)
 }
 
 // Flush waits for all admitted jobs and publishes results in source order.
@@ -158,7 +158,7 @@ func (b *ImageBatch) Flush() error {
 	ctx := b.opts.ctx()
 	variants, err := parallel.Map(jobs, func(job imageJob) (imageVariant, error) {
 		var out imageVariant
-		err := job.run(ctx, b.quality, 1, func(v imageVariant) error {
+		err := job.run(ctx, b.encoder, 1, func(v imageVariant) error {
 			out = v
 			return nil
 		})
@@ -185,8 +185,8 @@ func (b *ImageBatch) Flush() error {
 
 func (b *ImageBatch) runOne(job imageJob) error {
 	err := b.publish(job, func(write func(imageVariant) error) error {
-		workers := imageVariantWorkers(job.header.Height, job.widths)
-		return job.run(b.opts.ctx(), b.quality, workers, write)
+		workers := imageVariantWorkers(job.header, job.widths, b.encoder)
+		return job.run(b.opts.ctx(), b.encoder, workers, write)
 	})
 	if errors.Is(err, errInvalidBundleImage) {
 		return nil
@@ -237,7 +237,7 @@ func (b *ImageBatch) publish(job imageJob, produce func(func(imageVariant) error
 	return nil
 }
 
-func (j imageJob) run(ctx context.Context, quality, workers int, write func(imageVariant) error) error {
+func (j imageJob) run(ctx context.Context, encoder ImageEncoder, workers int, write func(imageVariant) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -258,16 +258,9 @@ func (j imageJob) run(ctx context.Context, quality, workers int, write func(imag
 	}
 	src = opaqueFastPath(src)
 	resize := func(width int) (imageVariant, error) {
-		if err := ctx.Err(); err != nil {
-			return imageVariant{}, err
-		}
 		height := max(1, j.header.Height*width/j.header.Width)
-		resized := scaleImage(src, width, height)
-		if err := ctx.Err(); err != nil {
-			return imageVariant{}, err
-		}
 		var out bytes.Buffer
-		if err := Encode(&out, resized, format, quality); err != nil {
+		if err := encoder.Resize(ctx, &out, src, width, height, format); err != nil {
 			return imageVariant{}, err
 		}
 		return imageVariant{width: width, data: out.Bytes()}, nil
