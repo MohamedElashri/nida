@@ -161,6 +161,16 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 	if err != nil {
 		return "", err
 	}
+	if err := safepath.EnsureNoSymlinkPath(absRoot, state); err != nil {
+		return "", err
+	}
+	canonicalParent, err := filepath.EvalSymlinks(filepath.Dir(state))
+	if os.IsNotExist(err) {
+		canonicalParent = filepath.Dir(state)
+	} else if err != nil {
+		return "", fmt.Errorf("resolve publication parent: %w", err)
+	}
+	canonicalState := filepath.Join(canonicalParent, filepath.Base(state))
 	insideState := func(candidate, state string) bool {
 		rel, err := filepath.Rel(strings.ToLower(state), strings.ToLower(candidate))
 		return err == nil && !safepath.Escapes(rel)
@@ -173,7 +183,8 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 		if err != nil {
 			return "", err
 		}
-		if insideState(candidate, state) {
+		canonical, canonicalErr := filepath.EvalSymlinks(candidate)
+		if insideState(candidate, state) || (canonicalErr == nil && insideState(canonical, canonicalState)) {
 			return "", fmt.Errorf("%s %q overlaps publication state %q", source.field, source.path, state)
 		}
 	}
@@ -186,13 +197,7 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 		if err != nil {
 			return "", fmt.Errorf("resolve selected config: %w", err)
 		}
-		canonicalParent, err := filepath.EvalSymlinks(filepath.Dir(state))
-		if os.IsNotExist(err) {
-			canonicalParent = filepath.Dir(state)
-		} else if err != nil {
-			return "", fmt.Errorf("resolve publication parent: %w", err)
-		}
-		canonicalState := filepath.Join(canonicalParent, filepath.Base(state))
+
 		if insideState(configPath, state) || insideState(canonicalConfig, canonicalState) {
 			return "", fmt.Errorf("selected config %q overlaps publication state %q", configPath, state)
 		}
