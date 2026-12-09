@@ -808,6 +808,22 @@ func TestBuildRootContentDoesNotDiscoverPreviousOutput(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "public", "reference.md")); err != nil {
 		t.Fatalf("expected the Markdown file to be copied as static output: %v", err)
 	}
+	opts.outputDir = "build/preview"
+	alternate, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alternate.pages) != len(first.pages) {
+		t.Fatalf("alternate build rendered %d pages, first build rendered %d", len(alternate.pages), len(first.pages))
+	}
+	opts.outputDir = "public"
+	repeat, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeat.pages) != len(first.pages) {
+		t.Fatalf("building back to public rendered %d pages, first build rendered %d", len(repeat.pages), len(first.pages))
+	}
 }
 
 func TestOutputCollisionKeepsPreviousBuild(t *testing.T) {

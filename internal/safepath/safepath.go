@@ -296,7 +296,30 @@ func CopyFile(srcRoot, src, dstRoot, dst string) error {
 	return nil
 }
 
-const PublicationStatePrefix = ".nida-build-"
+const (
+	PublicationStatePrefix = ".nida-build-"
+	PublicationMarker      = "nida publication v1\n"
+)
+
+// IsPublicationState reports whether dir contains Nida's regular ownership marker.
+// Content discovery uses it to recognize output trees from earlier builds.
+func IsPublicationState(root, dir string) bool {
+	marker, err := Join(dir, "owner")
+	if err != nil {
+		return false
+	}
+	info, err := os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(PublicationMarker)) {
+		return false
+	}
+	file, err := OpenFile(root, marker)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(len(PublicationMarker)+1)))
+	return err == nil && string(data) == PublicationMarker
+}
 
 // PublicationStatePath is the reserved sibling containing a site's staging
 // tree and recovery data. Callers must still validate access to this path.

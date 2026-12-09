@@ -99,20 +99,18 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	return nil
 }
 
-const publicationMarker = "nida publication v1\n"
-
 func claimPublicationState(root *os.Root, state string) error {
 	marker := filepath.Join(state, "owner")
 	info, err := root.Lstat(marker)
 	if err == nil {
-		if !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
+		if !info.Mode().IsRegular() || info.Size() != int64(len(safepath.PublicationMarker)) {
 			return fmt.Errorf("unrecognized publication state %q", state)
 		}
 		data, err := root.ReadFile(marker)
 		if err != nil {
 			return err
 		}
-		if string(data) != publicationMarker {
+		if string(data) != safepath.PublicationMarker {
 			return fmt.Errorf("unrecognized publication state %q", state)
 		}
 		return nil
@@ -133,7 +131,7 @@ func claimPublicationState(root *os.Root, state string) error {
 	if err := root.Remove(pending); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := root.WriteFile(pending, []byte(publicationMarker), 0o600); err != nil {
+	if err := root.WriteFile(pending, []byte(safepath.PublicationMarker), 0o600); err != nil {
 		return err
 	}
 	return root.Rename(pending, marker)
