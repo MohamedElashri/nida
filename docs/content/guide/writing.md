@@ -315,7 +315,7 @@ A shortcode with a matching `{{< /name >}}` is paired, and its body is passed to
 
 Arguments are named (`key="value"`) or positional (`"value"`). Quote any value that contains spaces.
 
-Shortcode syntax inside code blocks and inline code is left as-is, so you can document shortcodes without escaping them.
+Shortcode syntax inside code blocks, inline code, and HTML comments is left as-is, so you can document shortcodes without escaping them.
 
 ### Built-in shortcodes
 
