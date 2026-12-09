@@ -316,3 +316,34 @@ func TestLoadProtectsSelectedConfigFromOutput(t *testing.T) {
 		t.Fatalf("expected selected config conflict, got %v", err)
 	}
 }
+
+func TestLoadRejectsOutputBelowAnAliasOfSource(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, "base_url = \"https://example.com\"\ntitle = \"Site\"\noutput_dir = \"content-alias/generated\"\n")
+	content := filepath.Join(dir, "content")
+	if err := os.Mkdir(content, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(content, filepath.Join(dir, "content-alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, _, err := Load(Options{SiteRoot: dir}); err == nil || !strings.Contains(err.Error(), "overlaps content_dir") {
+		t.Fatalf("expected a filesystem overlap error, got %v", err)
+	}
+}
+
+func TestLoadRejectsCaseAliasOnCaseInsensitiveVolumes(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, "base_url = \"https://example.com\"\ntitle = \"Site\"\noutput_dir = \"CONTENT\"\n")
+	if err := os.Mkdir(filepath.Join(dir, "content"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "CONTENT")); os.IsNotExist(err) {
+		t.Skip("case-sensitive filesystem")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(Options{SiteRoot: dir}); err == nil || !strings.Contains(err.Error(), "overlaps content_dir") {
+		t.Fatalf("expected a filesystem overlap error, got %v", err)
+	}
+}
