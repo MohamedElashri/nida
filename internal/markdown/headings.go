@@ -74,7 +74,7 @@ func collectTOC(doc ast.Node, source []byte) []content.Heading {
 		flat = append(flat, content.Heading{
 			Level: heading.Level,
 			ID:    headingID(heading),
-			Title: stripPlaceholders(string(extractTextFromInline(heading, source))),
+			Title: strings.TrimSpace(string(extractTextFromInline(heading, source))),
 		})
 		return ast.WalkSkipChildren, nil
 	})
@@ -102,7 +102,7 @@ func nestHeadings(flat []content.Heading) []content.Heading {
 }
 
 // placeholderPattern matches the markers shortcodes leave in the Markdown
-// source until their HTML is restored after rendering.
+// source until they are parsed as nodes. The heading ID generator sees source bytes.
 var placeholderPattern = regexp.MustCompile(`\s*@@NIDA_SHORTCODE_HTML_\d+@@`)
 
 func stripPlaceholders(value string) string {

@@ -1,6 +1,7 @@
 package output
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -76,7 +77,11 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	if err != nil {
 		return err
 	}
-	buildErr := generate(NewPlan(stage), next)
+	plan := NewPlan(stage)
+	buildErr := plan.addPublicationMarker(cfg)
+	if buildErr == nil {
+		buildErr = generate(plan, next)
+	}
 	closeErr := stage.Close()
 	if err := errors.Join(buildErr, closeErr); err != nil {
 		return err
@@ -99,20 +104,29 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	return nil
 }
 
-const publicationMarker = "nida publication v1\n"
+// CanServePublished checks that existing output was published for the
+// same base URL and visibility settings as this preview.
+func CanServePublished(siteRoot, outputDir string, cfg config.SiteConfig) bool {
+	return safepath.PublishedOutputMarker(siteRoot, outputDir) == previewMarker(cfg)
+}
+
+func previewMarker(cfg config.SiteConfig) string {
+	settings := fmt.Sprintf("%q %t %t", cfg.BaseURL, cfg.Drafts, cfg.Future)
+	return safepath.PublicationMarker + fmt.Sprintf("%x\n", sha256.Sum256([]byte(settings)))
+}
 
 func claimPublicationState(root *os.Root, state string) error {
 	marker := filepath.Join(state, "owner")
 	info, err := root.Lstat(marker)
 	if err == nil {
-		if !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
+		if !info.Mode().IsRegular() || info.Size() != int64(len(safepath.PublicationMarker)) {
 			return fmt.Errorf("unrecognized publication state %q", state)
 		}
 		data, err := root.ReadFile(marker)
 		if err != nil {
 			return err
 		}
-		if string(data) != publicationMarker {
+		if string(data) != safepath.PublicationMarker {
 			return fmt.Errorf("unrecognized publication state %q", state)
 		}
 		return nil
@@ -133,7 +147,7 @@ func claimPublicationState(root *os.Root, state string) error {
 	if err := root.Remove(pending); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := root.WriteFile(pending, []byte(publicationMarker), 0o600); err != nil {
+	if err := root.WriteFile(pending, []byte(safepath.PublicationMarker), 0o600); err != nil {
 		return err
 	}
 	return root.Rename(pending, marker)

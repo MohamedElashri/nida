@@ -52,3 +52,22 @@ func TestDir(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitPageDecodesURLPathOnce(t *testing.T) {
+	for _, test := range []struct {
+		input, decoded, escaped string
+	}{
+		{"/my%20page", "/my page/", "/my%20page/"},
+		{"/notes%20", "/notes /", "/notes%20/"},
+		{"/notes/caf%C3%A9.html", "/notes/café.html", "/notes/caf%C3%A9.html"},
+		{"/100%25.html", "/100%.html", "/100%25.html"},
+	} {
+		decoded, err := ExplicitPage("path", test.input)
+		if err != nil || decoded != test.decoded {
+			t.Fatalf("ExplicitPage(%q) = %q, %v; want %q", test.input, decoded, err, test.decoded)
+		}
+		if escaped := EscapePath(decoded); escaped != test.escaped {
+			t.Errorf("EscapePath(%q) = %q, want %q", decoded, escaped, test.escaped)
+		}
+	}
+}

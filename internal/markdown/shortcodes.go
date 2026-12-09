@@ -11,6 +11,10 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
 )
 
 var (
@@ -87,21 +91,26 @@ func (c *ShortcodeCall) ResolveURL(value string) string {
 
 type shortcodeResult struct {
 	Source       string
-	Replacements map[string]string
+	Replacements map[int]shortcodeReplacement
 }
 
 func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcodeResult, error) {
-	code := codeRanges(source)
-	replacements := map[string]string{}
+	if !strings.Contains(source, "{{<") && !strings.Contains(source, "{%") {
+		return shortcodeResult{Source: source}, nil
+	}
+	code := literalRanges(source)
+	replacements := map[int]shortcodeReplacement{}
 	var out strings.Builder
 
-	addPlaceholder := func(start, end int, rendered string) {
+	addPlaceholder := func(name, rendered string, block bool) {
 		placeholder := "@@NIDA_SHORTCODE_HTML_" + strconv.Itoa(len(replacements)) + "@@"
-		replacements[placeholder] = rendered
-		if standsAlone(source, start, end) {
-			out.WriteString("\n\n" + placeholder + "\n\n")
-		} else {
-			out.WriteString(placeholder)
+		if block {
+			out.WriteString("\n\n")
+		}
+		replacements[out.Len()] = shortcodeReplacement{marker: placeholder, html: rendered, name: name, block: block}
+		out.WriteString(placeholder)
+		if block {
+			out.WriteString("\n\n")
 		}
 	}
 
@@ -141,7 +150,7 @@ func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcode
 			if err != nil {
 				return shortcodeResult{}, err
 			}
-			addPlaceholder(i, end, rendered)
+			addPlaceholder(tag.name, rendered, standsAlone(source, i, end))
 			i, last = end, end
 
 		case strings.HasPrefix(source[i:], "{%"):
@@ -162,9 +171,7 @@ func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcode
 				return shortcodeResult{}, err
 			}
 			// details always renders as a block.
-			placeholder := "@@NIDA_SHORTCODE_HTML_" + strconv.Itoa(len(replacements)) + "@@"
-			replacements[placeholder] = rendered
-			out.WriteString("\n\n" + placeholder + "\n\n")
+			addPlaceholder("details", rendered, true)
 			i, last = endEnd, endEnd
 
 		default:
@@ -407,39 +414,60 @@ func (c codeSpans) skip(pos int) int {
 	return pos + 1
 }
 
-func codeRanges(source string) codeSpans {
+// literalRanges derives protected shortcode positions from the Markdown parser.
+func literalRanges(source string) codeSpans {
 	var spans codeSpans
-	fenceChar, fenceLen, fenceStart := byte(0), 0, 0
-	textStart := 0
-
-	for lineStart := 0; lineStart < len(source); {
-		lineEnd := strings.IndexByte(source[lineStart:], '\n')
-		if lineEnd < 0 {
-			lineEnd = len(source)
-		} else {
-			lineEnd += lineStart + 1
+	markdown := []byte(source)
+	engine := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote))
+	doc := engine.Parser().Parse(text.NewReader(markdown))
+	add := func(segments *text.Segments) {
+		if segments.Len() > 0 {
+			spans = append(spans, [2]int{segments.At(0).Start, segments.At(segments.Len() - 1).Stop})
 		}
-		line := strings.TrimLeft(source[lineStart:lineEnd], " ")
-		indent := lineEnd - lineStart - len(line)
-
-		if fenceChar == 0 {
-			if n := fenceRun(line); n >= 3 && indent < 4 {
-				spans = append(spans, inlineCodeRanges(source, textStart, lineStart)...)
-				fenceChar, fenceLen, fenceStart = line[0], n, lineStart
+	}
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := node.(type) {
+		case *ast.CodeBlock:
+			add(n.Lines())
+		case *ast.FencedCodeBlock:
+			add(n.Lines())
+			if n.Info != nil {
+				spans = append(spans, [2]int{n.Info.Segment.Start, n.Info.Segment.Stop})
 			}
-		} else if n := fenceRun(line); n >= fenceLen && line[0] == fenceChar && strings.TrimSpace(line[n:]) == "" {
-			spans = append(spans, [2]int{fenceStart, lineEnd})
-			fenceChar = 0
-			textStart = lineEnd
+		case *ast.CodeSpan:
+			for child := n.FirstChild(); child != nil; child = child.NextSibling() {
+				if code, ok := child.(*ast.Text); ok {
+					spans = append(spans, [2]int{code.Segment.Start, code.Segment.Stop})
+				}
+			}
+		case *ast.HTMLBlock:
+			if n.HTMLBlockType == ast.HTMLBlockType2 {
+				add(n.Lines())
+				if n.HasClosure() {
+					spans = append(spans, [2]int{n.ClosureLine.Start, n.ClosureLine.Stop})
+				}
+			}
+		case *ast.RawHTML:
+			if n.Segments.Len() > 0 && strings.HasPrefix(source[n.Segments.At(0).Start:], "<!--") {
+				add(n.Segments)
+			}
 		}
-		lineStart = lineEnd
+		return ast.WalkContinue, nil
+	})
+
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	merged := spans[:0]
+	for _, span := range spans {
+		if last := len(merged) - 1; last >= 0 && span[0] <= merged[last][1] {
+			merged[last][1] = max(merged[last][1], span[1])
+			continue
+		}
+		merged = append(merged, span)
 	}
-	if fenceChar != 0 {
-		spans = append(spans, [2]int{fenceStart, len(source)})
-	} else {
-		spans = append(spans, inlineCodeRanges(source, textStart, len(source))...)
-	}
-	return spans
+	return merged
 }
 
 func fenceRun(line string) int {
@@ -453,55 +481,12 @@ func fenceRun(line string) int {
 	return n
 }
 
-// inlineCodeRanges finds `code` spans: a backtick run closed by a run of the
-// same length.
-func inlineCodeRanges(source string, start, end int) codeSpans {
-	var spans codeSpans
-	for i := start; i < end; {
-		if source[i] != '`' {
-			i++
-			continue
-		}
-		n := 0
-		for i+n < end && source[i+n] == '`' {
-			n++
-		}
-		closeAt := -1
-		for j := i + n; j < end; {
-			if source[j] != '`' {
-				j++
-				continue
-			}
-			m := 0
-			for j+m < end && source[j+m] == '`' {
-				m++
-			}
-			if m == n {
-				closeAt = j + m
-				break
-			}
-			j += m
-		}
-		if closeAt < 0 {
-			i += n
-			continue
-		}
-		spans = append(spans, [2]int{i, closeAt})
-		i = closeAt
-	}
-	return spans
-}
-
 func renderShortcodeBody(source string, cfg config.SiteConfig, env Env) (string, error) {
-	processed, err := processShortcodes(source, cfg, env)
-	if err != nil {
-		return "", err
-	}
-	result, err := renderMarkdownCore(processed.Source, cfg, env)
+	result, err := RenderDocument(source, cfg, env)
 	if err != nil {
 		return "", fmt.Errorf("render shortcode body: %w", err)
 	}
-	return restoreShortcodeHTML(result.HTML, processed.Replacements), nil
+	return result.HTML, nil
 }
 
 func renderDetailsShortcode(summary, body string, cfg config.SiteConfig, env Env) (string, error) {
@@ -534,13 +519,4 @@ func renderDetails(summary, body string) string {
 	b.WriteString("  </div>\n")
 	b.WriteString("</details>\n")
 	return b.String()
-}
-
-func restoreShortcodeHTML(rendered string, replacements map[string]string) string {
-	for placeholder, replacement := range replacements {
-		rendered = strings.ReplaceAll(rendered, "<p>"+placeholder+"</p>\n", replacement)
-		rendered = strings.ReplaceAll(rendered, "<p>"+placeholder+"</p>", replacement)
-		rendered = strings.ReplaceAll(rendered, placeholder, replacement)
-	}
-	return rendered
 }

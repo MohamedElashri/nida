@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -296,7 +297,63 @@ func CopyFile(srcRoot, src, dstRoot, dst string) error {
 	return nil
 }
 
-const PublicationStatePrefix = ".nida-build-"
+const (
+	PublicationStatePrefix  = ".nida-build-"
+	PublicationOutputMarker = ".nida-publication"
+	PublicationMarker       = "nida publication v1\n"
+)
+
+// IsPublicationState reports whether dir contains Nida's ownership marker.
+func IsPublicationState(root, dir string) bool {
+	return readPublicationMarker(root, dir, "owner", len(PublicationMarker)) == PublicationMarker
+}
+
+// PublishedOutputMarker returns the marker of an output with its own
+// publication journal. Older publications carry just the ownership string.
+func PublishedOutputMarker(root, dir string) string {
+	const previewSuffixSize = 65 // hexadecimal SHA-256 followed by a newline
+	marker := readPublicationMarker(root, dir, PublicationOutputMarker, len(PublicationMarker)+previewSuffixSize)
+	if marker == "" || !IsPublicationState(root, PublicationStatePath(dir)) {
+		return ""
+	}
+	return marker
+}
+
+// IsPublishedOutput recognizes a published tree and its matching journal.
+// A journal can survive after the old output path is repurposed.
+func IsPublishedOutput(root, dir string) bool {
+	suffix, ok := strings.CutPrefix(PublishedOutputMarker(root, dir), PublicationMarker)
+	if suffix == "" {
+		return ok
+	}
+	digest, ok := strings.CutSuffix(suffix, "\n")
+	if !ok || len(digest) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
+}
+
+func readPublicationMarker(root, dir, name string, maxSize int) string {
+	marker, err := Join(dir, name)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(maxSize) {
+		return ""
+	}
+	file, err := OpenFile(root, marker)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(maxSize)+1))
+	if err != nil || len(data) > maxSize {
+		return ""
+	}
+	return string(data)
+}
 
 // PublicationStatePath is the reserved sibling containing a site's staging
 // tree and recovery data. Callers must still validate access to this path.

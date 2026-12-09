@@ -130,6 +130,11 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 				offset += int(raw.Len)
 				name := strings.TrimRight(string(nameBytes), "\x00")
 
+				if raw.Mask&syscall.IN_Q_OVERFLOW != 0 {
+					errorsCh <- errEventOverflow
+					return
+				}
+
 				if raw.Mask&syscall.IN_IGNORED != 0 {
 					// The directory was deleted or unwatched; forget it so a
 					// directory created at the same path is watched again.

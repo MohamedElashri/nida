@@ -103,6 +103,14 @@ func TestFileHandlerInjectsLiveReloadScript(t *testing.T) {
 	}
 }
 
+func TestInjectReloadSnippetPreservesUnicode(t *testing.T) {
+	body := "<!doctype html><html><body>العربية K</BODY></html>"
+	want := `<!doctype html><html><body>العربية K<script src="/_nida/livereload.js"></script></BODY></html>`
+	if got := string(injectReloadSnippet([]byte(body), "")); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestFileHandlerServesExternalLiveReloadScript(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><html><body><main>hello</main></body></html>"), 0o644); err != nil {
@@ -213,4 +221,35 @@ func TestFileHandlerPinsOutputForEachRequest(t *testing.T) {
 	}
 	write("replacement tree")
 	assertBody("replacement tree")
+}
+
+func TestPreviewResponseStreamsUnchangedContent(t *testing.T) {
+	for _, test := range []struct {
+		contentType string
+		reload      bool
+		status      int
+	}{
+		{"application/octet-stream", true, http.StatusOK},
+		{"text/html; charset=utf-8", false, http.StatusOK},
+		{"text/html; charset=utf-8", true, http.StatusPartialContent},
+	} {
+		recorder := httptest.NewRecorder()
+		recorder.Header().Set("Content-Type", test.contentType)
+		writer := &previewResponse{ResponseWriter: recorder, rewriteHTML: test.reload, custom404: true}
+		writer.WriteHeader(test.status)
+		if _, err := writer.Write([]byte("preview bytes")); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != test.status || recorder.Body.String() != "preview bytes" {
+			t.Fatalf("%+v: status %d, body %q before finishing request", test, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestLiveReloadIgnoresBodyEndTextInComment(t *testing.T) {
+	body := "<body>Hello</BODY ><!-- an example: </body> -->"
+	want := "<body>Hello<script src=\"/_nida/livereload.js\"></script></BODY ><!-- an example: </body> -->"
+	if got := string(injectReloadSnippet([]byte(body), "")); got != want {
+		t.Fatalf("reload insertion = %q, want %q", got, want)
+	}
 }

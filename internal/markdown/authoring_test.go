@@ -278,6 +278,38 @@ func TestHeadingIDsAvoidLaterCustomIDs(t *testing.T) {
 	}
 }
 
+type testingShortcodes struct{}
+
+func (testingShortcodes) Has(name string) bool { return name == "badge" }
+
+func (testingShortcodes) Render(*ShortcodeCall) (string, error) {
+	return "<strong>Badge</strong>", nil
+}
+
+func TestShortcodesRenderInMarkdown(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	env := Env{Shortcodes: testingShortcodes{}}
+	source := "## Welcome {{< badge />}}\n\nBefore {{< badge />}} after.\n\n{{< badge />}}\n"
+	result, err := RenderDocument(source, cfg, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<h2 id="welcome">Welcome <strong>Badge</strong></h2>`,
+		`<p>Before <strong>Badge</strong> after.</p>`,
+	} {
+		if !strings.Contains(result.HTML, want) {
+			t.Errorf("expected %q in %s", want, result.HTML)
+		}
+	}
+	if !strings.HasSuffix(result.HTML, "<strong>Badge</strong>") {
+		t.Errorf("standalone shortcode should render without a paragraph: %q", result.HTML)
+	}
+	if len(result.TOC) != 1 || result.TOC[0].Title != "Welcome" {
+		t.Errorf("unexpected TOC: %+v", result.TOC)
+	}
+}
+
 func TestRenderNestedDetails(t *testing.T) {
 	src := "{% details(summary=\"Outer\") %}\nA\n\n{% details(summary=\"Inner\") %}\nB\n{% end %}\n\nC\n{% end %}\n\nAfter.\n"
 	got, err := Render(src, config.DefaultSiteConfig(), nil)
@@ -289,5 +321,36 @@ func TestRenderNestedDetails(t *testing.T) {
 	}
 	if outer := got[:strings.LastIndex(got, "</details>")]; !strings.Contains(outer, "C") {
 		t.Fatalf("expected C inside the outer block, got\n%s", got)
+	}
+}
+
+func TestShortcodesAreLiteralInIndentedCodeAndComments(t *testing.T) {
+	source := "    {{< sample-indented >}}\n\n" +
+		"> ~~~\n> {{< sample-fenced >}}\n> ~~~\n\n" +
+		"<!-- {{< sample-comment >}} -->\n\n" +
+		"Text <!-- {{< sample-inline-comment >}} --> continues.\n"
+	cfg := config.DefaultSiteConfig()
+	cfg.Markdown.UnsafeHTML = true
+	result, err := RenderDocument(source, cfg, Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"{{&lt; sample-indented &gt;}}",
+		"{{&lt; sample-fenced &gt;}}",
+		"<!-- {{< sample-comment >}} -->",
+		"<!-- {{< sample-inline-comment >}} -->",
+	} {
+		if !strings.Contains(result.HTML, want) {
+			t.Errorf("missing literal %q in %s", want, result.HTML)
+		}
+	}
+}
+
+func TestShortcodeAfterCommentContainingFenceIsParsed(t *testing.T) {
+	source := "<!--\n~~~\n-->\n\n{{< example >}}\n"
+	_, err := RenderDocument(source, config.DefaultSiteConfig(), Env{})
+	if err == nil || !strings.Contains(err.Error(), "unknown shortcode \"example\"") {
+		t.Fatalf("shortcode after comment was not parsed: %v", err)
 	}
 }

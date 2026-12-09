@@ -1,8 +1,7 @@
 package diagnostics
 
 import (
-	"os"
-	"path/filepath"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -12,10 +11,9 @@ import (
 )
 
 func TestCheckReportsBrokenInternalLink(t *testing.T) {
-	dir := t.TempDir()
-	page := writeDiagnosticPage(t, dir, "content/posts/hello.md", `[Missing](@/posts/missing.md)`)
+	page := diagnosticPage("posts/hello.md", `[Missing](@/posts/missing.md)`)
 
-	err := Check(dir, testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
+	err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
 	if err == nil {
 		t.Fatal("expected diagnostics error")
 	}
@@ -25,46 +23,19 @@ func TestCheckReportsBrokenInternalLink(t *testing.T) {
 }
 
 func TestCheckIgnoresInternalLinkInsideCodeBlock(t *testing.T) {
-	dir := t.TempDir()
-	page := writeDiagnosticPage(t, dir, "content/posts/hello.md", "```md\n[Missing](@/posts/missing.md)\n```\n")
+	page := diagnosticPage("posts/hello.md", "```md\n[Missing](@/posts/missing.md)\n```\n")
 
-	err := Check(dir, testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
-	if err != nil {
-		t.Fatalf("expected no diagnostics error, got %v", err)
-	}
-}
-
-func TestCheckReportsMissingRelativeImage(t *testing.T) {
-	dir := t.TempDir()
-	page := writeDiagnosticPage(t, dir, "content/posts/hello/index.md", `![Missing](missing.png)`)
-
-	err := Check(dir, testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
-	if err == nil {
-		t.Fatal("expected diagnostics error")
-	}
-	if !strings.Contains(err.Error(), `missing image asset "missing.png"`) {
-		t.Fatalf("expected missing image diagnostic, got %v", err)
-	}
-}
-
-func TestCheckAcceptsRelativeAndStaticImages(t *testing.T) {
-	dir := t.TempDir()
-	page := writeDiagnosticPage(t, dir, "content/posts/hello/index.md", `![Local](screenshot.png) ![Static](/images/logo.png)`)
-	writeFile(t, dir, "content/posts/hello/screenshot.png", "image")
-	writeFile(t, dir, "static/images/logo.png", "image")
-
-	err := Check(dir, testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
+	err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
 	if err != nil {
 		t.Fatalf("expected no diagnostics error, got %v", err)
 	}
 }
 
 func TestCheckAcceptsInternalLinkWithFragment(t *testing.T) {
-	dir := t.TempDir()
-	page := writeDiagnosticPage(t, dir, "content/posts/hello.md", `[About](@/pages/about.md#team)`)
+	page := diagnosticPage("posts/hello.md", `[About](@/pages/about.md#team)`)
 	lookup := markdown.PathLookup{"pages/about.md": "/pages/about/"}
 
-	err := Check(dir, testConfig(), []content.Page{page}, nil, lookup)
+	err := Check(testConfig(), []content.Page{page}, nil, lookup)
 	if err != nil {
 		t.Fatalf("expected no diagnostics error, got %v", err)
 	}
@@ -77,38 +48,31 @@ func testConfig() config.SiteConfig {
 	return cfg
 }
 
-func writeDiagnosticPage(t *testing.T, root, rel, body string) content.Page {
-	t.Helper()
-	path := writeFile(t, root, rel, body)
-	contentRel := strings.TrimPrefix(filepath.ToSlash(rel), "content/")
-	return content.Page{
-		SourcePath:   path,
-		RelativePath: contentRel,
-		BodyMarkdown: body,
+func diagnosticPage(rel, body string) content.Page {
+	return content.Page{RelativePath: rel, BodyMarkdown: body}
+}
+
+func TestCheckImagesResolvesPublishedPaths(t *testing.T) {
+	site, err := url.Parse("https://example.com/blog/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := site.ResolveReference(&url.URL{Path: "posts/first/"})
+	source := `<base href="../../shared/"><img src="local%20photo.png"><img src="/blog/theme/logo.svg"><img src="missing.png?v=2"><img src="https://cdn.example.net/image.png">`
+	files := map[string]bool{"shared/local photo.png": true, "theme/logo.svg": true}
+	issues := CheckImages(site, document, source, func(path string) bool { return files[path] }, false)
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, "shared/missing.png") {
+		t.Fatalf("unexpected image issues: %+v", issues)
 	}
 }
 
-func writeFile(t *testing.T, root, rel, body string) string {
-	t.Helper()
-	path := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir %q: %v", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatalf("write %q: %v", path, err)
-	}
-	return path
-}
-
-func TestCheckAcceptsThemeAndEscapedImages(t *testing.T) {
-	dir := t.TempDir()
-	page := writeDiagnosticPage(t, dir, "content/posts/hello/index.md", `![Theme](/img/theme.png) ![Space](/my%20pic.png)`)
-	writeFile(t, dir, "themes/ink/static/img/theme.png", "image")
-	writeFile(t, dir, "static/my pic.png", "image")
-	cfg := testConfig()
-	cfg.Theme = "ink"
-
-	if err := Check(dir, cfg, []content.Page{page}, nil, markdown.PathLookup{}); err != nil {
-		t.Fatalf("expected no diagnostics error, got %v", err)
+func TestCheckImagesChecksResponsiveAssetsAndErrorPageURLs(t *testing.T) {
+	site := &url.URL{Scheme: "https", Host: "example.com"}
+	page := site.ResolveReference(&url.URL{Path: "/404.html"})
+	source := "<picture><source srcset=\"/missing.png 2x\"><img src=\"okay.png\" srcset=\"/okay.png 1x, data:image/png;base64,abc 2x\"></picture>"
+	issues := CheckImages(site, page, source, func(path string) bool { return path == "okay.png" }, true)
+	if len(issues) != 2 || !strings.Contains(issues[0].Message, "missing.png") ||
+		!strings.Contains(issues[1].Message, "root-relative") {
+		t.Fatalf("unexpected diagnostics: %+v", issues)
 	}
 }

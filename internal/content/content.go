@@ -29,10 +29,14 @@ func Discover(siteRoot string, cfg config.SiteConfig) ([]Page, []Section, error)
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, contentRoot); err != nil {
 		return nil, nil, fmt.Errorf("check content dir %q: %w", cfg.ContentDir, err)
 	}
-	return discoverAll(contentRoot, cfg)
+	outputRoot, err := safepath.Join(absSiteRoot, cfg.OutputDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve output dir %q: %w", cfg.OutputDir, err)
+	}
+	return discoverAll(contentRoot, cfg, outputRoot, contentRoot == absSiteRoot)
 }
 
-func discoverAll(contentRoot string, cfg config.SiteConfig) ([]Page, []Section, error) {
+func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, scanPublicationState bool) ([]Page, []Section, error) {
 	type fileEntry struct {
 		path     string
 		isIndex  bool
@@ -41,6 +45,22 @@ func discoverAll(contentRoot string, cfg config.SiteConfig) ([]Page, []Section, 
 
 	var potentialPages []fileEntry
 	bundleDirs := map[string]bool{}
+	stagingRoot := safepath.PublicationStatePath(outputRoot)
+
+	excluded := map[string]bool{outputRoot: true, stagingRoot: true}
+	if scanPublicationState {
+		for _, name := range []string{
+			cfg.TemplateDir, cfg.StaticDir, cfg.ThemesDir, cfg.DataDir, "i18n", "archetypes",
+		} {
+			dir, err := safepath.Join(contentRoot, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if dir != contentRoot {
+				excluded[dir] = true
+			}
+		}
+	}
 
 	err := filepath.WalkDir(contentRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -51,6 +71,21 @@ func discoverAll(contentRoot string, cfg config.SiteConfig) ([]Page, []Section, 
 		}
 
 		if d.IsDir() {
+			if excluded[path] {
+				return fs.SkipDir
+			}
+			if scanPublicationState && path != contentRoot {
+				switch d.Name() {
+				case ".git", ".hg", ".svn":
+					return fs.SkipDir
+				}
+				if strings.HasPrefix(d.Name(), safepath.PublicationStatePrefix) && safepath.IsPublicationState(contentRoot, path) {
+					return fs.SkipDir
+				}
+				if safepath.IsPublishedOutput(contentRoot, path) {
+					return fs.SkipDir
+				}
+			}
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {

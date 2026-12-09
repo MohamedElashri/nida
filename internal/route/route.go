@@ -65,12 +65,38 @@ func Normalize(field, route string) (string, error) {
 	return route, nil
 }
 
+// ExplicitPage decodes a configured page URL segment by segment. Internal
+// routes and their filenames use decoded paths. A slash in a segment is
+// ambiguous and cannot silently become a path separator.
+func ExplicitPage(field, value string) (string, error) {
+	segments := strings.Split(strings.TrimSpace(value), "/")
+	for i, segment := range segments {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil {
+			return "", fmt.Errorf("%s contains an invalid URL escape: %w", field, err)
+		}
+		if strings.Contains(decoded, "/") {
+			return "", fmt.Errorf("%s cannot contain an escaped slash", field)
+		}
+		segments[i] = decoded
+	}
+	return page(field, strings.Join(segments, "/"))
+}
+
+// EscapePath encodes a decoded route for use in a URL.
+func EscapePath(decoded string) string {
+	return (&url.URL{Path: decoded}).EscapedPath()
+}
+
 // Page normalizes a page or alias route. A route whose last segment ends
 // in a web page or feed extension, such as /2024/05/01/post.html, names
 // that exact file and keeps no trailing slash; any other route gets one
 // and is written as index.html inside it.
 func Page(field, raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	return page(field, strings.TrimSpace(raw))
+}
+
+func page(field, raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("%s must not be empty", field)
 	}

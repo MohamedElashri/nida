@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path"
@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"golang.org/x/net/html"
 )
 
 type Instance struct {
@@ -47,37 +48,17 @@ func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveRel
 		}
 		defer output.Close()
 		files := noSymlinkFS{root: output}
-		rec := httptest.NewRecorder()
-		http.FileServer(files).ServeHTTP(rec, r)
-
-		if rec.Code != http.StatusNotFound || r.URL.Path == "/404.html" {
-			writeRecordedResponse(w, rec, injectLiveReload, basePath, r)
+		response := &previewResponse{
+			ResponseWriter: w,
+			rewriteHTML:    injectLiveReload && r.Method == http.MethodGet,
+			custom404:      r.URL.Path != "/404.html",
+		}
+		http.FileServer(files).ServeHTTP(response, r)
+		if response.status == http.StatusNotFound && response.custom404 &&
+			serveNotFound(w, r, files, injectLiveReload, basePath) {
 			return
 		}
-
-		notFound, err := files.Open("/404.html")
-		if err != nil {
-			writeRecordedResponse(w, rec, injectLiveReload, basePath, r)
-			return
-		}
-		body, err := io.ReadAll(notFound)
-		_ = notFound.Close()
-		if err != nil {
-			writeRecordedResponse(w, rec, injectLiveReload, basePath, r)
-			return
-		}
-
-		header := w.Header()
-		header.Set("Content-Type", "text/html; charset=utf-8")
-		header.Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusNotFound)
-		if r.Method == http.MethodHead {
-			return
-		}
-		if injectLiveReload {
-			body = injectReloadSnippet(body, basePath)
-		}
-		_, _ = w.Write(body)
+		response.finish(basePath)
 	})
 
 	if !injectLiveReload || reloader == nil {
@@ -147,6 +128,7 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 
 	srv := &http.Server{
 		Handler:           handler,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -161,7 +143,8 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 
 	go func() {
 		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
+		// Preview requests, including event streams, end with the session.
+		_ = srv.Close()
 	}()
 
 	go func() {
@@ -181,47 +164,109 @@ func (i *Instance) Reload() {
 	i.reloader.Reload()
 }
 
-func writeRecordedResponse(w http.ResponseWriter, rec *httptest.ResponseRecorder, injectLiveReload bool, basePath string, r *http.Request) {
-	res := rec.Result()
-	defer func() { _ = res.Body.Close() }()
+// previewResponse delays successful HTML for script insertion and 404s
+// for the custom error page. Every other response streams directly.
+type previewResponse struct {
+	http.ResponseWriter
+	rewriteHTML bool
+	custom404   bool
+	status      int
+	buffer      *bytes.Buffer
+}
 
-	for key, values := range res.Header {
-		for _, value := range values {
-			w.Header().Add(key, value)
-		}
+func (w *previewResponse) WriteHeader(status int) {
+	if w.status != 0 {
+		return
 	}
-	body, _ := io.ReadAll(res.Body)
-	if injectLiveReload && r.Method == http.MethodGet && res.StatusCode == http.StatusOK && isHTMLResponse(res, body) {
+	w.status = status
+	contentType, _, _ := mime.ParseMediaType(w.Header().Get("Content-Type"))
+	if status == http.StatusNotFound && w.custom404 ||
+		status == http.StatusOK && w.rewriteHTML && contentType == "text/html" {
+		w.buffer = &bytes.Buffer{}
+		return
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *previewResponse) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.buffer != nil {
+		return w.buffer.Write(body)
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func (w *previewResponse) finish(basePath string) {
+	if w.buffer == nil {
+		return
+	}
+	body := w.buffer.Bytes()
+	if w.status == http.StatusOK {
 		body = injectReloadSnippet(body, basePath)
 		w.Header().Del("Content-Length")
 	}
-
-	w.WriteHeader(res.StatusCode)
-	_, _ = w.Write(body)
+	w.ResponseWriter.WriteHeader(w.status)
+	_, _ = w.ResponseWriter.Write(body)
 }
 
-func isHTMLResponse(res *http.Response, body []byte) bool {
-	contentType := strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Type")))
-	if strings.Contains(contentType, "text/html") {
-		return true
+func serveNotFound(w http.ResponseWriter, r *http.Request, files noSymlinkFS, injectLiveReload bool, basePath string) bool {
+	file, err := files.Open("/404.html")
+	if err != nil {
+		return false
 	}
-	trimmed := bytes.TrimSpace(body)
-	return bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<!doctype html")) || bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<html"))
+	defer file.Close()
+
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+
+	var body []byte
+	if injectLiveReload && r.Method != http.MethodHead {
+		body, err = io.ReadAll(file)
+		if err != nil {
+			return false
+		}
+		body = injectReloadSnippet(body, basePath)
+	}
+
+	header := w.Header()
+	header.Del("Content-Length")
+	header.Set("Content-Type", "text/html; charset=utf-8")
+	header.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNotFound)
+	if r.Method != http.MethodHead {
+		if injectLiveReload {
+			_, _ = w.Write(body)
+		} else {
+			_, _ = io.Copy(w, file)
+		}
+	}
+	return true
 }
 
 func injectReloadSnippet(body []byte, basePath string) []byte {
 	snippet := []byte(`<script src="` + basePath + `/_nida/livereload.js"></script>`)
-	lower := strings.ToLower(string(body))
-	index := strings.LastIndex(lower, "</body>")
-	if index == -1 {
-		return append(body, snippet...)
+	tokens := html.NewTokenizer(bytes.NewReader(body))
+	offset, templateDepth := 0, 0
+	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
+		size := len(tokens.Raw())
+		name, _ := tokens.TagName()
+		switch {
+		case kind == html.StartTagToken && string(name) == "template":
+			templateDepth++
+		case kind == html.EndTagToken && string(name) == "template" && templateDepth > 0:
+			templateDepth--
+		case kind == html.EndTagToken && string(name) == "body" && templateDepth == 0:
+			out := make([]byte, 0, len(body)+len(snippet))
+			out = append(out, body[:offset]...)
+			out = append(out, snippet...)
+			return append(out, body[offset:]...)
+		}
+		offset += size
 	}
-
-	out := make([]byte, 0, len(body)+len(snippet))
-	out = append(out, body[:index]...)
-	out = append(out, snippet...)
-	out = append(out, body[index:]...)
-	return out
+	return append(body, snippet...)
 }
 
 func liveReloadScriptHandler(basePath string) http.HandlerFunc {

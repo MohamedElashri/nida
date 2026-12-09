@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
 
+	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/linkcheck"
 	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 )
 
 // runCheck runs the build up to the write plan, with diagnostics on, and
@@ -21,15 +24,11 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	writeWarnings(stderr, cfg.Warnings)
 	cfg.Diagnostics.Enabled = true
 
-	plan, err := output.CheckPlan(opts.siteRoot, cfg, path)
-	if err != nil {
-		return writeCommandError(stderr, err)
+	result, err := checkSite(opts.siteRoot, cfg, path, !opts.compileSass)
+	if errors.Is(err, pipeline.ErrSassDeferred) {
+		err = errSassOptIn
 	}
-	result, err := renderBuildState(opts.siteRoot, cfg, path, plan.Emit)
 	if err != nil {
-		return writeCommandError(stderr, err)
-	}
-	if err := emitSite(opts.siteRoot, result, plan, nil); err != nil {
 		return writeCommandError(stderr, err)
 	}
 	state, pages := result.state, result.pages
@@ -57,6 +56,26 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	_, _ = fmt.Fprintf(stdout, "%s %s config=%s pages=%d routes=%d warnings=%d%s time=%s\n", colors.command("nida check:"), colors.success("ok"), path, len(state.Index.AllPages), len(pages), len(cfg.Warnings), external, formatElapsed(time.Since(started)))
 	return 0
 }
+
+func checkSite(siteRoot string, cfg config.SiteConfig, configPath string, deferSass bool) (buildResult, error) {
+	plan, err := output.CheckPlan(siteRoot, cfg, configPath)
+	if err != nil {
+		return buildResult{}, outputCheckError{err}
+	}
+	result, err := renderBuildState(siteRoot, cfg, configPath, plan.Emit)
+	if err != nil {
+		return buildResult{}, err
+	}
+	if err := emitSite(siteRoot, result, plan, nil, pipeline.EmitOptions{DeferSass: deferSass}); err != nil {
+		return buildResult{}, outputCheckError{err}
+	}
+	return result, nil
+}
+
+type outputCheckError struct{ err error }
+
+func (e outputCheckError) Error() string { return e.err.Error() }
+func (e outputCheckError) Unwrap() error { return e.err }
 
 func formatElapsed(d time.Duration) string {
 	if d < time.Second {

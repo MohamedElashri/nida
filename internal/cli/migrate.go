@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,18 +11,17 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/migrate"
-	"github.com/MohamedElashri/nida/internal/output"
-	"github.com/MohamedElashri/nida/internal/render"
-	"github.com/MohamedElashri/nida/internal/site"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 )
 
 type migrateOptions struct {
-	source string
-	dest   string
-	from   string
-	urls   string
-	dryRun bool
-	check  bool
+	source      string
+	dest        string
+	from        string
+	urls        string
+	dryRun      bool
+	check       bool
+	compileSass bool
 }
 
 func parseMigrateFlags(args []string) (migrateOptions, error) {
@@ -33,6 +33,7 @@ func parseMigrateFlags(args []string) (migrateOptions, error) {
 	fs.StringVar(&opts.urls, "urls", migrate.KeepURLs, "keep or redirect")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "print the report without writing")
 	fs.BoolVar(&opts.dryRun, "n", false, "print the report without writing")
+	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run Sass while validating trusted converted sites")
 	noCheck := fs.Bool("no-check", false, "skip building the migrated site")
 
 	positional, err := parseArgs(fs, args)
@@ -60,7 +61,7 @@ func runMigrate(stdout, stderr io.Writer, opts migrateOptions) int {
 		DryRun: opts.dryRun,
 	}
 	if opts.check {
-		run.Check = checkMigratedSite
+		run.Check = func(root string) error { return checkMigratedSite(root, opts.compileSass) }
 	}
 	result, err := migrate.Run(run)
 	if err != nil {
@@ -88,8 +89,11 @@ func runMigrate(stdout, stderr io.Writer, opts migrateOptions) int {
 		_, _ = fmt.Fprintf(stdout, "Report: %s\n", result.ReportPath)
 		_, _ = fmt.Fprintf(stdout, "Next: nida serve %s\n", filepath.Clean(opts.dest))
 	}
-	if strings.HasPrefix(check, "failed") {
+	switch firstWord(check) {
+	case "failed":
 		_, _ = fmt.Fprintf(stderr, "%s the migrated site does not build yet: %s\n", colorsFor(stderr).warning("warning:"), strings.TrimPrefix(check, "failed: "))
+	case "incomplete":
+		_, _ = fmt.Fprintf(stderr, "%s %s\n", colorsFor(stderr).warning("warning:"), strings.TrimPrefix(check, "incomplete: "))
 	}
 	return 0
 }
@@ -101,20 +105,24 @@ func firstWord(s string) string {
 
 // checkMigratedSite builds a migrated site in memory the way nida check
 // does, with drafts and future pages included so every page is tried.
-func checkMigratedSite(siteRoot string) error {
-	cfg, _, err := config.Load(config.Options{SiteRoot: siteRoot})
+func checkMigratedSite(siteRoot string, compileSass bool) error {
+	cfg, path, err := config.Load(config.Options{SiteRoot: siteRoot})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", migrate.ErrNonTemplateCheck, err)
 	}
 	cfg.Diagnostics.Enabled = true
 	cfg.Drafts, cfg.Future = true, true
-	state, err := site.Load(siteRoot, cfg)
-	if err != nil {
-		return err
+	_, err = checkSite(siteRoot, cfg, path, !compileSass)
+	switch {
+	case errors.Is(err, pipeline.ErrSassDeferred):
+		return fmt.Errorf("%w: use --compile-sass to validate SCSS on a trusted site", migrate.ErrCheckIncomplete)
+	case errors.Is(err, pipeline.ErrSassUnavailable):
+		return fmt.Errorf("%w: %v", migrate.ErrCheckIncomplete, err)
 	}
-	pages, err := render.RenderSite(siteRoot, cfg, state)
-	if err != nil {
-		return err
+	var layoutErr layoutError
+	var outputErr outputCheckError
+	if err != nil && (!errors.As(err, &layoutErr) || errors.As(err, &outputErr)) {
+		return fmt.Errorf("%w: %w", migrate.ErrNonTemplateCheck, err)
 	}
-	return output.ValidateWritePlan(siteRoot, cfg, pages, buildArtifactList(cfg, state.Index))
+	return err
 }

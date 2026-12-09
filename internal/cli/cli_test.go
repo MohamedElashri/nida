@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/bundled"
+	"github.com/MohamedElashri/nida/internal/migrate"
 )
 
 func TestBuildLoadsConfigFromSiteRoot(t *testing.T) {
@@ -558,6 +560,7 @@ notes = "/{year}/{month}/{slug}.html"
 		"content/_index.md":             "+++\ntitle = \"Home\"\n+++\n",
 		"content/posts/_index.md":       "+++\ntitle = \"Posts\"\n+++\n",
 		"content/posts/exact.md":        "+++\ntitle = \"Exact\"\npath = \"/legacy/exact.html\"\n+++\nbody\n",
+		"content/posts/encoded.md":      "+++\ntitle = \"Encoded\"\npath = \"/legacy/guide%20notes.html\"\naliases = [\"/old/guide%20notes/\"]\n+++\n[Encoded](@/posts/encoded.md)\n",
 		"content/posts/folder.md":       "+++\ntitle = \"Folder\"\npath = \"elsewhere/folder\"\naliases = [\"/old/folder.html\", \"/old/folder/\"]\n+++\nbody\n",
 		"content/posts/bundle/index.md": "+++\ntitle = \"Bundle\"\npath = \"/2024/01/02/bundle.html\"\n+++\n![pic](pic.txt)\n",
 		"content/posts/bundle/pic.txt":  "resource",
@@ -587,6 +590,8 @@ notes = "/{year}/{month}/{slug}.html"
 
 	public := filepath.Join(root, "public")
 	for path, want := range map[string]string{
+		"legacy/guide notes.html":     "post /legacy/guide%20notes.html",
+		"old/guide notes/index.html":  "https://example.com/legacy/guide%20notes.html",
 		"legacy/exact.html":           "post /legacy/exact.html",
 		"elsewhere/folder/index.html": "post /elsewhere/folder/",
 		"2024/01/02/bundle.html":      "post /2024/01/02/bundle.html",
@@ -658,6 +663,62 @@ func TestMigrateWritesBuildableSite(t *testing.T) {
 	}
 }
 
+func TestMigrateReportsStaticOutputConflict(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	for name, contents := range map[string]string{
+		"config.toml":             "baseURL = \"https://example.com/\"\ntitle = \"Hugo site\"\n",
+		"content/guide.md":        "+++\ntitle = \"Guide\"\nurl = \"/guide/\"\n+++\nA guide.\n",
+		"static/guide/index.html": "<p>A separate static guide.</p>",
+	} {
+		file := filepath.Join(source, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 {
+		t.Fatalf("migration failed to write the converted site: %s", stderr)
+	}
+	if !strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "would overwrite") {
+		t.Fatalf("expected a static output conflict, stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestMigrationCheckNeedsSass(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(raw, []byte("\n[pipeline.scss]\nenabled = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	css := filepath.Join(dir, "static", "css")
+	if err := os.Mkdir(css, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(css, "main.scss"), []byte("body { color: red; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := checkMigratedSite(dir, false); !errors.Is(err, migrate.ErrCheckIncomplete) || !strings.Contains(err.Error(), "--compile-sass") {
+		t.Fatalf("expected the default check to defer Sass, got %v", err)
+	}
+	if err := checkMigratedSite(dir, true); !errors.Is(err, migrate.ErrCheckIncomplete) {
+		t.Fatalf("expected a deferred check without Sass, got %v", err)
+	}
+}
+
 func TestMigrateDryRunPrintsReport(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "migrated")
 	stdout := &bytes.Buffer{}
@@ -716,6 +777,58 @@ func TestBuildRefusesBundleResourceClash(t *testing.T) {
 	stderr := &bytes.Buffer{}
 	if code := run(&bytes.Buffer{}, stderr, []string{"build", root}); code == 0 || !strings.Contains(stderr.String(), "would overwrite") {
 		t.Fatalf("expected a resource clash error, got code=%d stderr=%s", code, stderr.String())
+	}
+}
+
+func TestBuildRootContentDoesNotDiscoverPreviousOutput(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.Replace(raw, []byte(`content_dir = "content"`), []byte(`content_dir = "."`), 1)
+	raw = bytes.Replace(raw, []byte("[diagnostics]\nenabled = true"), []byte("[diagnostics]\nenabled = false"), 1)
+	if err := os.WriteFile(configPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "static", "reference.md"), []byte("+++\ntitle = \"Reference\"\n+++\nA static file.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := commandOptions{siteRoot: dir}
+	first, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.pages) != len(first.pages) {
+		t.Fatalf("the second build discovered its output: rendered %d pages, first build rendered %d", len(second.pages), len(first.pages))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public", "reference.md")); err != nil {
+		t.Fatalf("expected the Markdown file to be copied as static output: %v", err)
+	}
+	opts.outputDir = "build/preview"
+	alternate, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alternate.pages) != len(first.pages) {
+		t.Fatalf("alternate build rendered %d pages, first build rendered %d", len(alternate.pages), len(first.pages))
+	}
+	opts.outputDir = "public"
+	repeat, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeat.pages) != len(first.pages) {
+		t.Fatalf("building back to public rendered %d pages, first build rendered %d", len(repeat.pages), len(first.pages))
 	}
 }
 
@@ -857,6 +970,32 @@ func TestBuildPreservesBundleHTMLWithLocalAssets(t *testing.T) {
 	}
 }
 
+func TestBuildSkipsMarkdownForUnpublishedPages(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, frontMatter := range map[string]string{
+		"draft":     "draft = true",
+		"scheduled": `date = "9999-01-01"`,
+	} {
+		source := "+++\ntitle = \"Unpublished\"\n" + frontMatter + "\n+++\n{{< unknown />}}\n"
+		if err := os.WriteFile(filepath.Join(dir, "content", "posts", name+".md"), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for _, flag := range []string{"--drafts", "--future"} {
+		stderr.Reset()
+		if code := run(stdout, stderr, []string{"build", dir, flag}); code == 0 || !strings.Contains(stderr.String(), "unknown shortcode") {
+			t.Fatalf("%s should render the selected content: exit %d, %s", flag, code, stderr)
+		}
+	}
+}
+
 func TestTemplateImagesArePublishedWithoutChangingSources(t *testing.T) {
 	dir := t.TempDir()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
@@ -917,5 +1056,170 @@ func TestTemplateImagesArePublishedWithoutChangingSources(t *testing.T) {
 	fresh, err := filepath.Glob(filepath.Join(dir, "public", "processed_images", "*.png"))
 	if err != nil || len(fresh) != 2 {
 		t.Fatalf("expected both derivatives after the source changed, got %v (%v)", fresh, err)
+	}
+}
+
+func TestCheckRequiresImagesAtTheirPublishedURL(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, body := range map[string]string{
+		"content/pages/chart.md": `+++
+title = "Chart"
++++
+![Chart](plot.png)
+`,
+		"content/pages/plot.png": "colocated resource",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"check", dir}); code == 0 || !strings.Contains(stderr.String(), "missing image asset") {
+		t.Fatalf("expected the colocated image to be missing from the output, code=%d stderr=%s", code, stderr)
+	}
+	static := filepath.Join(dir, "static", "chart")
+	if err := os.MkdirAll(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "plot.png"), []byte("published resource"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := run(stdout, stderr, []string{"check", dir}); code != 0 {
+		t.Fatalf("check rejected the published image: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public")); !os.IsNotExist(err) {
+		t.Fatalf("check modified the output: %v", err)
+	}
+}
+
+func TestMigrateKeepsTranslatedTemplatesOnPublicationConflict(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	fixture := os.DirFS(filepath.Join("..", "migrate", "testdata", "hugo-templates", "site"))
+	if err := os.CopyFS(source, fixture); err != nil {
+		t.Fatal(err)
+	}
+	static := filepath.Join(source, "static")
+	if err := os.MkdirAll(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "index.html"), []byte("static home"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 ||
+		!strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "would overwrite") {
+		t.Fatalf("expected a publication conflict, stdout=%q stderr=%q", stdout, stderr)
+	}
+	report, err := os.ReadFile(filepath.Join(dest, "MIGRATION.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(report), "Templates: translated from Hugo") {
+		t.Fatalf("expected translated templates to survive the conflict:\n%s", report)
+	}
+}
+
+func TestMigrateKeepsTranslatedTemplatesOnContentDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	fixture := os.DirFS(filepath.Join("..", "migrate", "testdata", "hugo-templates", "site"))
+	if err := os.CopyFS(source, fixture); err != nil {
+		t.Fatal(err)
+	}
+	post := filepath.Join(source, "content", "about.md")
+	body, err := os.ReadFile(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(post, append(body, []byte("\n[Missing](@/missing-example.md)\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 ||
+		!strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "broken internal link") {
+		t.Fatalf("expected a content diagnostic, stdout=%q stderr=%q", stdout, stderr)
+	}
+	report, err := os.ReadFile(filepath.Join(dest, "MIGRATION.md"))
+	if err != nil || !strings.Contains(string(report), "Templates: translated from Hugo") {
+		t.Fatalf("expected translated templates, report=%s, err=%v", report, err)
+	}
+}
+
+func TestSiteCommandsRequireOptInForSass(t *testing.T) {
+	dir := t.TempDir()
+	if code := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"init", dir}); code != 0 {
+		t.Fatalf("init returned %d", code)
+	}
+	file := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(raw, []byte("\n[pipeline.scss]\nenabled = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	css := filepath.Join(dir, "static", "css")
+	if err := os.MkdirAll(css, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(css, "main.scss"), []byte("body { color: red; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	for _, command := range []string{"build", "check", "serve"} {
+		stderr := &bytes.Buffer{}
+		if code := run(&bytes.Buffer{}, stderr, []string{command, dir}); code == 0 || !strings.Contains(stderr.String(), "--compile-sass") {
+			t.Errorf("%s without opt-in returned %d, %s", command, code, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public")); !os.IsNotExist(err) {
+		t.Fatalf("failed build published output: %v", err)
+	}
+	stderr := &bytes.Buffer{}
+	if code := run(&bytes.Buffer{}, stderr, []string{"check", "--compile-sass", dir}); code == 0 || !strings.Contains(stderr.String(), "requires the 'sass' CLI") {
+		t.Errorf("check with opt-in returned %d, %s", code, stderr)
+	}
+}
+
+func TestBuildUsesEscapedPageURLInTemplatesAndSearch(t *testing.T) {
+	dir := t.TempDir()
+	stderr := &bytes.Buffer{}
+	if code := run(&bytes.Buffer{}, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, body := range map[string]string{
+		"content/posts/literal/index.md":  "+++\ntitle = \"Literal percent\"\npath = \"/labels%2520/\"\n+++\n[Literal](@/posts/literal/index.md)\n",
+		"content/posts/literal/asset.txt": "bundle resource",
+		"templates/index.html":            "{{ define \"index\" }}{{ range .Index.AllPages }}<a href=\"{{ .URL }}\">{{ .Title }}</a>{{ end }}{{ end }}",
+	} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(&bytes.Buffer{}, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, want := range map[string]string{
+		"index.html":           "href=\"/labels%2520/\"",
+		"labels%20/index.html": "href=\"/labels%2520/\"",
+		"labels%20/asset.txt":  "bundle resource",
+		"search_index.en.js":   "\"/labels%2520/\"",
+	} {
+		raw, err := os.ReadFile(filepath.Join(dir, "public", filepath.FromSlash(name)))
+		if err != nil || !bytes.Contains(raw, []byte(want)) {
+			t.Errorf("%s needs %q: %v", name, want, err)
+		}
 	}
 }

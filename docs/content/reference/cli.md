@@ -12,6 +12,8 @@ site. Pass the site root as an argument or with `--site`; `nida serve ./my-site`
 and `nida serve --site ./my-site` are the same. Giving both is an error. Flags
 can come before or after the path.
 
+Build, serve, and check require `--compile-sass` when the site has enabled SCSS entry points. Pass it for trusted input.
+
 ## Init
 
 ```bash
@@ -87,6 +89,8 @@ Flags:
 - `--output`, `-o`: override `output_dir` (relative to the site root)
 - `--port`, `-p`: override the configured server port
 
+When a previous publication is available, preview serves it while the initial rebuild runs. Later rebuilds reuse unchanged image variants. Ctrl+C cancels the build and closes preview.
+
 ## Check
 
 ```bash
@@ -94,7 +98,9 @@ nida check ./my-site
 nida check --site ./my-site --external
 ```
 
-Plans the full site without writing files. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing Markdown images, template errors, unknown shortcodes, and output path conflicts, and exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
+Plans the full site without writing files. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output path conflicts, including names that differ only by case or Unicode normalization. It exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
+
+Use root-relative or absolute image URLs in custom 404 pages so assets resolve from nested missing URLs.
 
 `--external` also requests every external link in page content (HEAD, falling back to GET) and fails on network errors or HTTP 4xx/5xx. It needs network access, so it is opt-in. The checker connects directly to public addresses, including when a link redirects. Use `--allow-private-links` with `--external` to check trusted private links or use the environment’s HTTP proxy.
 
@@ -114,7 +120,8 @@ Flags:
 - `--from`: the source generator, one of `hugo`, `jekyll`, `zola`, `eleventy`, or `pelican`. The default, `auto`, detects it from files such as `hugo.toml`, `_config.yml`, or `pelicanconf.py`, and asks you to choose when it cannot tell.
 - `--urls`: how to handle pages whose Nida URL would differ from the old one. `keep`, the default, sets `path` in the page's front matter so it stays at its old URL. `redirect` lets the page move and adds the old URL to `aliases`, which writes a redirect page.
 - `--dry-run`, `-n`: migrate into a temporary directory, print the report, and delete it. Nothing is written to `DEST`.
-- `--no-check`: skip building the new site at the end. By default `migrate` builds it in memory the way `nida check` does and records the result in the report.
+- `--no-check` skips in-memory validation of the converted site.
+- `--compile-sass` runs the local Sass compiler during migration validation. Use it with trusted input. By default the check defers Sass and records any incomplete validation in the report.
 
 `nida migrate` exits with status 0 when the new site was written, even if the site does not build yet; the summary line and the report say so. It exits with status 1 when it cannot read the source or write `DEST`.
 

@@ -299,7 +299,7 @@ To use your own math CSS instead, leave out the partial and add your own tags.
 
 ## Shortcodes {{< since "0.7.0" >}}
 
-Shortcodes insert template-rendered HTML into Markdown. They work even when `markdown.unsafe_html` is off, because the HTML comes from your templates, not from the content.
+Shortcodes insert HTML from site or theme templates, including when `markdown.unsafe_html` is off. Use them as Markdown text or on their own lines. Pass a URL as a shortcode argument when the shortcode needs to write a link or image.
 
 ```markdown
 {{< figure src="screenshot.png" caption="The new *editor*" >}}
@@ -315,7 +315,7 @@ A shortcode with a matching `{{< /name >}}` is paired, and its body is passed to
 
 Arguments are named (`key="value"`) or positional (`"value"`). Quote any value that contains spaces.
 
-Shortcode syntax inside code blocks and inline code is left as-is, so you can document shortcodes without escaping them.
+Shortcode syntax inside code blocks, inline code, and HTML comments is left as-is, so you can document shortcodes without escaping them.
 
 ### Built-in shortcodes
 

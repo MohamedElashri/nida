@@ -631,3 +631,26 @@ func TestWithinAcceptsNamesStartingWithDots(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationPreservesFilesAddedAtDestinationDuringCheck(t *testing.T) {
+	dest := t.TempDir()
+	keep := filepath.Join(dest, "notes.txt")
+	_, err := Run(Options{
+		Source: filepath.Join("testdata", "zola", "site"), Dest: dest, From: "zola",
+		Check: func(stage string) error {
+			if stage == dest {
+				t.Fatal("migration checked its unfinished destination")
+			}
+			return os.WriteFile(keep, []byte("keep me"), 0o644)
+		},
+	})
+	if err == nil {
+		t.Fatal("migration replaced a destination that was no longer empty")
+	}
+	if value, err := os.ReadFile(keep); err != nil || string(value) != "keep me" {
+		t.Fatalf("unrelated file changed: %q, %v", value, err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("unfinished migration reached the destination: %v", err)
+	}
+}

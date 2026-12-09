@@ -23,7 +23,7 @@ It supports Hugo, Jekyll, Zola, Eleventy, and Pelican. Generators differ in feat
 nida migrate --dry-run ./old-site ./new-site
 ```
 
-A dry run migrates into a temporary directory, prints the report, and deletes everything. Use it to see how much work is left before committing to anything. The generator is detected from files such as `hugo.toml`, `_config.yml`, `pelicanconf.py`, or `.eleventy.js`. If detection guesses wrong, name the generator with `--from hugo`, `jekyll`, `zola`, `eleventy`, or `pelican`.
+A migration prepares the converted site in a temporary directory and publishes it after writing the report. If the destination gains files while migration is running, publication fails and preserves those files. A dry run prints the report and removes its temporary directory. Use it to see how much work is left before committing to anything. The generator is detected from files such as `hugo.toml`, `_config.yml`, `pelicanconf.py`, or `.eleventy.js`. If detection guesses wrong, name the generator with `--from hugo`, `jekyll`, `zola`, `eleventy`, or `pelican`.
 
 ### Run it
 
@@ -38,6 +38,8 @@ Next: nida serve new-site
 ```
 
 The old site is only read, never changed. The new directory must not exist or must be empty. To migrate again after changing the old site, delete the new directory first.
+
+Migration uses the same output plan as `nida check`. When SCSS compilation is needed, migration defers it by default and reports the check as incomplete. On a trusted site, set `--compile-sass` or run `nida check --compile-sass` separately with Sass installed.
 
 ### Work through MIGRATION.md
 
@@ -103,10 +105,10 @@ Some URLs cannot be reproduced. Examples are Pelican's `.html` tag pages and Jek
 
 Templates are where generators differ most, so they are rarely converted exactly.
 
-- **Hugo** layouts are translated into Nida templates: `baseof` blocks, partials, menus, params, pagination, taxonomies, and shortcode templates. The translated set is used only if the site builds with it. Constructs that cannot be translated are reported with their line, and render nothing so the rest still builds. Compare pages with the old site, since the translation is best effort.
+- **Hugo** layouts are translated into Nida templates: `baseof` blocks, partials, menus, params, pagination, taxonomies, and shortcode templates. The translated set is kept when its layouts render successfully. The report lists any independent content or output problems. Constructs that cannot be translated are reported with their line, and render nothing so the rest still builds. Compare pages with the old site, since the translation is best effort.
 - **Jekyll** (Liquid), **Zola** (Tera), **Eleventy** (Nunjucks, Liquid, and others), and **Pelican** (Jinja) templates are not translated. The site uses Nida's starter templates, which build at once and list every section, page, and term. Restyle them, or port your layout from `_migration/original/`. [Templates](@/guide/templates.md) and [Themes](@/guide/themes.md) explain Nida's template model.
 
-If translated Hugo templates do not build, the site falls back to the starter templates. The translations are then kept in `_migration/translated-templates/`, and the report says why the build failed.
+If the translated Hugo layouts fail to render, the site falls back to the starter templates. The translations are then kept in `_migration/translated-templates/`, and the report says why the build failed.
 
 ## From Hugo
 

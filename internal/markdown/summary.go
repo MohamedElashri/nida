@@ -14,7 +14,7 @@ var summaryMarker = regexp.MustCompile(`^\s*<!--\s*more\s*-->\s*$`)
 func splitSummary(source string) (body, summary string, found bool) {
 	lines := strings.SplitAfter(source, "\n")
 	// A fence closes with a run of the same character at least as long,
-	// as in codeRanges, so a ``` line inside a ```` block does not.
+	// so a ``` line inside a ```` block does not.
 	fenceChar, fenceLen := byte(0), 0
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)

@@ -17,33 +17,21 @@ Nida separates rendered pages, generated artifacts, static asset copying, page-b
 
 Routes must start with `/`. Cleaned output paths cannot escape the output directory.
 
-## Full Writes
+## Planning and publishing
 
-`WriteSite` resolves the output directory, removes it, recreates it, and calls `WritePages`.
+Builds and preview rebuilds stage their output. The write plan records the producer of each path and rejects duplicate destinations and file-versus-directory conflicts. Once staging completes, Nida replaces the output tree. A publication lock serializes writers, and the previous tree is available for recovery if promotion is interrupted.
 
-`WritePages` sorts rendered pages by URL, then writes them concurrently with `internal/parallel`. Each page maps to its own file, so the result does not depend on scheduling, and errors are reported for the lowest URL that failed.
-
-## Incremental Writes
-
-Serve mode does not clear the output directory after every change. It compares previous and next rendered pages by URL and writes changed pages. It also removes routes that disappeared.
-
-Generated artifacts are rewritten after incremental rebuilds because feeds, sitemap, robots, and search can depend on more than one changed page.
-
-## Write Plan Validation
-
-`ValidateWritePlan` checks page output paths and artifact output paths before writes happen.
-
-This catches conflicts such as a page route that writes `rss.xml` or two routes that collapse to the same `index.html` path.
+`nida check` and migration validation run the same producers with a plan that records paths in memory. Preview rebuilds publish a fresh tree, so stale routes, fingerprints, and bundle resources disappear.
 
 ## Static Assets
 
-`internal/assets.Copy` copies static files from layered static roots:
+`pipeline.EmitStatic` reads static files from layered static roots:
 
 1. site static files
 2. selected theme static files
 3. parent theme static files, nearest first
 
-The copy operation skips a file if the destination already exists, so the first root that has a path wins: the site overrides its theme, and a theme overrides its parent. Files the asset pipeline already wrote are skipped the same way.
+The first static root that contains a path supplies that asset. The site overrides its theme, and a theme overrides its parent. The output plan rejects collisions between static assets and other producers, such as a rendered page at the same path.
 
 Static symlinks are rejected. Missing static directories are allowed.
 
@@ -65,14 +53,14 @@ With `pipeline.images.enabled`, `pipeline.ResizeVariants` also writes width vari
 
 ## Asset Pipeline
 
-`internal/pipeline.Process` runs only when `PipelineConfig.Active` reports at least one enabled step:
+Static files always pass through the output plan. Optional transformations run when their corresponding setting is enabled:
 
 - `pipeline.fingerprint`
 - `pipeline.minify_css` or `pipeline.minify_js`
 - `pipeline.images.enabled`
 - `pipeline.scss.enabled`
 
-It resolves the static roots in the same order as `assets.Copy` (site, theme, parent themes), creates output as needed, then:
+The pipeline processes the layered roots in site, theme, then parent order:
 
 1. compiles SCSS when enabled
 2. processes static files from every root, skipping relative paths an earlier root already handled
@@ -91,6 +79,7 @@ style.css -> style.1a2b3c4d.css
 ```
 
 The manifest maps original relative paths to fingerprinted relative paths. After processing, `RewriteOutputFiles` rewrites matching references in generated HTML.
+Relative references use the document URL or the first HTML `<base href>`. A base on another origin leaves its asset references unchanged. Same-origin absolute asset URLs can be fingerprinted.
 
 Stylesheets are fingerprinted last. Static `.css` files and compiled SCSS are held back until every other asset has its hashed name. Their `url()` and `@import` references are then rewritten, whether they are relative to the stylesheet or site-relative under the `base_url` path, keeping any `?query` or `#fragment`. Only after that is each stylesheet hashed, so a font or image referenced from CSS is served under its fingerprinted name and the stylesheet's hash covers the bytes that are served. A stylesheet that imports another waits for it; an import cycle is written with the references that are already known. `data:` URIs and absolute URLs are left alone.
 
@@ -105,7 +94,7 @@ For example:
 
 Manifest keys and values are relative to the output root and do not include `base_url` path prefixes. Template helpers such as `asset` emit base-path-aware URLs before rewriting; `RewriteOutputFiles` preserves that prefix when it swaps in fingerprinted filenames.
 
-The HTML rewrite handles common `href`, `src`, and `srcset` attributes for CSS, JS, images, and SVG links. `srcset` candidates are rewritten one URL at a time. It is intentionally conservative and regex-based, so changes should include tests for the exact markup shape being supported.
+The HTML rewrite handles common `href`, `src`, and `srcset` attributes for CSS, JS, images, and SVG links. `srcset` candidates are rewritten one URL at a time. It tokenizes HTML so text examples are left intact.
 
 ## SCSS
 

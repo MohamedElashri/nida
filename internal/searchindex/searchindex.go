@@ -6,6 +6,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
+	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/site"
 )
 
@@ -49,7 +50,7 @@ func Generate(cfg config.SiteConfig, state site.State) (*Output, error) {
 		if section.URL == "" || (len(allowed) > 0 && !allowed[content.RootSection(section.SectionPath)]) {
 			continue
 		}
-		docs[section.URL] = Doc{
+		docs[route.EscapePath(section.URL)] = Doc{
 			Title:       section.Title,
 			Description: section.Description,
 			Body:        limitBody(content.PlainText(section.BodyHTML), cfg.Search.BodyLimit),

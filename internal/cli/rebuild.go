@@ -2,18 +2,14 @@ package cli
 
 import (
 	"fmt"
-	"path"
-	"path/filepath"
-	"strings"
+	"io"
 
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/feeds"
-	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
-	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/searchindex"
 	"github.com/MohamedElashri/nida/internal/site"
 	"github.com/MohamedElashri/nida/internal/sitemap"
@@ -29,53 +25,30 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 		config.BasePath(cfg.BaseURL) != config.BasePath(previous.cfg.BaseURL) {
 		return buildResult{}, fmt.Errorf("restart serve to apply changes to output_dir, server settings, or the base URL path")
 	}
-	return publishSite(opts.siteRoot, cfg, path)
+	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions())
 }
 
 func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile) (buildResult, error) {
-	images := templates.NewImageOutputs(emit)
+	images := templates.NewImageOutputs(func(path, source string, body io.Reader) error {
+		if err := emit(path, source, body); err != nil {
+			return outputCheckError{err}
+		}
+		return nil
+	})
 	state, err := site.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return buildResult{}, err
 	}
 	pages, err := render.RenderSiteWithImages(siteRoot, cfg, state, images)
 	if err != nil {
-		return buildResult{}, err
+		return buildResult{}, layoutError{err}
 	}
 	return buildResult{cfg: cfg, path: path, state: state, pages: pages}, nil
 }
 
-// buildArtifactList is the migration preflight inventory. The migration
-// command can prepare a site before an optional Sass compiler is installed.
-func buildArtifactList(cfg config.SiteConfig, index site.SiteIndex) []output.Artifact {
-	artifacts := make([]output.Artifact, 0, 5)
-	for _, name := range feeds.Filenames(cfg, index) {
-		artifacts = append(artifacts, output.Artifact{Path: name})
-	}
-	if cfg.Sitemap.Enabled {
-		artifacts = append(artifacts, output.Artifact{Path: cfg.Sitemap.Filename})
-	}
-	if cfg.Robots.Enabled {
-		artifacts = append(artifacts, output.Artifact{Path: cfg.Robots.Filename})
-	}
-	if cfg.Search.Enabled {
-		artifacts = append(artifacts, output.Artifact{Path: cfg.Search.Filename})
-	}
-	// Bundle files, so one named index.html cannot replace a page.
-	// Bundles sharing a file name are reported when they are copied.
-	seen := map[string]bool{}
-	for _, page := range index.AllPages {
-		dir := strings.TrimPrefix(route.Dir(page.URL), "/")
-		for _, res := range page.Resources {
-			name := path.Join(dir, filepath.ToSlash(res))
-			if !seen[name] {
-				seen[name] = true
-				artifacts = append(artifacts, output.Artifact{Path: name, Name: fmt.Sprintf("bundle file %q of page %q", res, page.URL)})
-			}
-		}
-	}
-	return artifacts
-}
+type layoutError struct{ error }
+
+func (e layoutError) Unwrap() error { return e.error }
 
 func generatedFiles(result buildResult) ([]feeds.Output, error) {
 	cfg := result.cfg

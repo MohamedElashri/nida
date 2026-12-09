@@ -1,8 +1,13 @@
 package pipeline
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"image"
+	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/MohamedElashri/nida/internal/config"
+	"golang.org/x/image/draw"
 )
 
 func TestProcessCompilesThemeSCSSWithoutSiteStaticDir(t *testing.T) {
@@ -202,7 +208,84 @@ func TestEmitStaticRejectsSameLayerSassCollision(t *testing.T) {
 	}
 	cfg := config.DefaultSiteConfig()
 	cfg.Pipeline.SCSS.Enabled = true
-	if _, err := EmitStatic(root, cfg, nil); err == nil || !strings.Contains(err.Error(), "same stylesheet") {
+	if _, err := EmitStatic(root, cfg, nil, EmitOptions{}); err == nil || !strings.Contains(err.Error(), "same stylesheet") {
 		t.Fatalf("expected a same-layer stylesheet conflict, got %v", err)
+	}
+}
+
+func TestScaleImageOpaqueFastPathMatchesCatmullRom(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(3, 5, 14, 14))
+	for y := src.Rect.Min.Y; y < src.Rect.Max.Y; y++ {
+		for x := src.Rect.Min.X; x < src.Rect.Max.X; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 13), G: uint8(y * 14), B: uint8(x * y), A: 255})
+		}
+	}
+	want := image.NewRGBA(image.Rect(0, 0, 5, 4))
+	draw.CatmullRom.Scale(want, want.Bounds(), src, src.Bounds(), draw.Over, nil)
+	got := ScaleImage(src, 5, 4).(*image.RGBA)
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Fatal("opaque fast path changed the resized pixels")
+	}
+}
+
+func TestPreviewImageVariantsReuseAndInvalidateEncodedBytes(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.Images.Widths = []int{2}
+	cfg.Pipeline.Images.Presets = nil
+	cache := &ImageVariantCache{}
+	opts := EmitOptions{ImageCache: cache}
+	src := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	run := func(rel string) []byte {
+		t.Helper()
+		var input bytes.Buffer
+		if err := png.Encode(&input, src); err != nil {
+			t.Fatal(err)
+		}
+		var output []byte
+		err := emitImageVariants(input.Bytes(), rel+".png", "source", cfg, true, opts, func(name, _ string, body io.Reader) error {
+			if name != rel+".2w.png" {
+				t.Errorf("output name = %q", name)
+			}
+			data, err := io.ReadAll(body)
+			output = data
+			return err
+		})
+		if err != nil || len(output) == 0 {
+			t.Fatalf("image output failed: %v", err)
+		}
+		return output
+	}
+	first := run("one")
+	if second := run("two"); !bytes.Equal(second, first) || len(cache.entries) != 1 {
+		t.Fatal("same image was not reused at the new output path")
+	}
+	src.SetNRGBA(1, 1, color.NRGBA{R: 220, A: 255})
+	if next := run("one"); bytes.Equal(next, first) || len(cache.entries) != 2 {
+		t.Fatal("a change to the source reused stale image bytes")
+	}
+	cfg.Pipeline.Images.Widths = []int{2, 5}
+	if same := run("one"); len(same) == 0 || len(cache.entries) != 3 {
+		t.Fatal("changed image settings reused the previous cache key")
+	}
+}
+
+func TestPreviewImageVariantsStopAfterCancellation(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.Images.Widths = []int{2, 3}
+	cfg.Pipeline.Images.Presets = nil
+	var input bytes.Buffer
+	if err := png.Encode(&input, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	err := emitImageVariants(input.Bytes(), "example.png", "source", cfg, true, EmitOptions{Context: ctx}, func(_, _ string, _ io.Reader) error {
+		calls++
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("canceled build emitted %d variants, err=%v", calls, err)
 	}
 }

@@ -44,15 +44,16 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.Im
 	if err != nil {
 		return State{}, err
 	}
+	pages = publishedPages(pages, cfg, time.Now())
 	if cfg.UpdatedFromGit {
 		if contentRoot, err := filepath.Abs(filepath.Join(siteRoot, cfg.ContentDir)); err == nil {
 			content.ApplyGitDates(contentRoot, pages)
 		}
 	}
 
-	pathLookup := BuildPathLookup(pages, sections, cfg)
+	pathLookup := buildPathLookup(pages, sections, cfg)
 	if cfg.Diagnostics.Enabled {
-		if err := diagnostics.Check(siteRoot, cfg, pages, sections, pathLookup); err != nil {
+		if err := diagnostics.Check(cfg, pages, sections, pathLookup); err != nil {
 			return State{}, err
 		}
 	}
@@ -77,7 +78,7 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.Im
 		return State{}, err
 	}
 
-	index, sortedPages, err := BuildIndex(renderedPages, renderedSections, cfg)
+	index, sortedPages, err := buildIndex(renderedPages, renderedSections, cfg)
 	if err != nil {
 		return State{}, err
 	}
@@ -90,6 +91,10 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.Im
 }
 
 func BuildIndex(pages []content.Page, sections []content.Section, cfg config.SiteConfig) (SiteIndex, []content.Page, error) {
+	return buildIndex(publishedPages(pages, cfg, time.Now()), sections, cfg)
+}
+
+func buildIndex(pages []content.Page, sections []content.Section, cfg config.SiteConfig) (SiteIndex, []content.Page, error) {
 	index := SiteIndex{
 		SectionLookup: map[string]content.Section{},
 		RouteRegistry: map[string]string{},
@@ -99,21 +104,13 @@ func BuildIndex(pages []content.Page, sections []content.Section, cfg config.Sit
 	copy(sortedPages, pages)
 	slices.SortFunc(sortedPages, content.CompareByDateDesc)
 
-	now := time.Now()
-	filtered := make([]content.Page, 0, len(sortedPages))
-	for _, p := range sortedPages {
-		if published(p, cfg, now) {
-			filtered = append(filtered, p)
-		}
-	}
-	sortedPages = filtered
-
 	for i := range sortedPages {
 		routed, err := routePage(sortedPages[i], cfg)
 		if err != nil {
 			return SiteIndex{}, nil, err
 		}
-		sortedPages[i].URL = routed
+		sortedPages[i].Route = routed
+		sortedPages[i].URL = routes.EscapePath(routed)
 
 		if existing, exists := index.RouteRegistry[routed]; exists {
 			return SiteIndex{}, nil, fmt.Errorf("route conflict for %q between %q and %q", routed, existing, sortedPages[i].RelativePath)
@@ -197,15 +194,13 @@ func ResolveSectionURL(section content.Section) (string, error) {
 
 // BuildPathLookup maps content paths to routes for @/ links.
 func BuildPathLookup(pages []content.Page, sections []content.Section, cfg config.SiteConfig) markdown.PathLookup {
+	return buildPathLookup(publishedPages(pages, cfg, time.Now()), sections, cfg)
+}
+
+func buildPathLookup(pages []content.Page, sections []content.Section, cfg config.SiteConfig) markdown.PathLookup {
 	lookup := make(markdown.PathLookup)
 
-	now := time.Now()
 	for _, page := range pages {
-		// A link to a page the build leaves out stays unresolved, so it
-		// is reported instead of pointing at a missing page.
-		if !published(page, cfg, now) {
-			continue
-		}
 		url, err := routePage(page, cfg)
 		if err != nil {
 			continue
@@ -234,6 +229,17 @@ func BuildPathLookup(pages []content.Page, sections []content.Section, cfg confi
 	return lookup
 }
 
+// publishedPages selects pages before Markdown and shortcodes can emit assets.
+func publishedPages(pages []content.Page, cfg config.SiteConfig, now time.Time) []content.Page {
+	selected := make([]content.Page, 0, len(pages))
+	for _, page := range pages {
+		if published(page, cfg, now) {
+			selected = append(selected, page)
+		}
+	}
+	return selected
+}
+
 // published reports whether the build includes a page: drafts need
 // --drafts and future-dated pages need --future.
 func published(page content.Page, cfg config.SiteConfig, now time.Time) bool {
@@ -242,7 +248,7 @@ func published(page content.Page, cfg config.SiteConfig, now time.Time) bool {
 
 func routePage(page content.Page, cfg config.SiteConfig) (string, error) {
 	if page.Path != "" {
-		route, err := routes.Page("path", page.Path)
+		route, err := routes.ExplicitPage("path", page.Path)
 		if err != nil {
 			return "", fmt.Errorf("invalid path for %q: %w", page.RelativePath, err)
 		}
