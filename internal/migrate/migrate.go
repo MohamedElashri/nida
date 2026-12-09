@@ -52,6 +52,9 @@ var Sources = []Source{hugoSource{}, jekyllSource{}, zolaSource{}, eleventySourc
 // ErrCheckIncomplete means validation needs an unavailable build tool.
 var ErrCheckIncomplete = errors.New("migration check incomplete")
 
+// ErrOutputCheck reports a publication problem after templates rendered.
+var ErrOutputCheck = errors.New("output validation failed")
+
 // Options configures a migration.
 type Options struct {
 	// Source is the old site's root directory.
@@ -356,7 +359,7 @@ func chooseTemplates(p *Plan, target string, src Source, check func(string) erro
 			return nil
 		}
 		checkErr := check(target)
-		if checkErr == nil || errors.Is(checkErr, ErrCheckIncomplete) {
+		if checkErr == nil || errors.Is(checkErr, ErrCheckIncomplete) || errors.Is(checkErr, ErrOutputCheck) {
 			p.Report.TemplateSet = "translated from " + src.Title()
 			p.Report.Templates = len(p.candidates)
 			p.Report.Check = checkStatus(checkErr)

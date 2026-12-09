@@ -39,7 +39,7 @@ Next: nida serve new-site
 
 The old site is only read, never changed. The new directory must not exist or must be empty. To migrate again after changing the old site, delete the new directory first.
 
-Migration uses the same output plan as `nida check`. If the converted site needs SCSS compilation and `sass` is missing, the report shows `check=incomplete`. Install Sass and run `nida check` to complete validation.
+Migration uses the same output plan as `nida check`. When SCSS compilation is needed, migration defers it by default and reports the check as incomplete. On a trusted site, set `--compile-sass` or run `nida check` separately with Sass installed.
 
 ### Work through MIGRATION.md
 

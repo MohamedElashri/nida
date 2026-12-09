@@ -22,7 +22,7 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	writeWarnings(stderr, cfg.Warnings)
 	cfg.Diagnostics.Enabled = true
 
-	result, err := checkSite(opts.siteRoot, cfg, path)
+	result, err := checkSite(opts.siteRoot, cfg, path, false)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
@@ -52,20 +52,25 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	return 0
 }
 
-func checkSite(siteRoot string, cfg config.SiteConfig, configPath string) (buildResult, error) {
+func checkSite(siteRoot string, cfg config.SiteConfig, configPath string, deferSass bool) (buildResult, error) {
 	plan, err := output.CheckPlan(siteRoot, cfg, configPath)
 	if err != nil {
-		return buildResult{}, err
+		return buildResult{}, outputCheckError{err}
 	}
 	result, err := renderBuildState(siteRoot, cfg, configPath, plan.Emit)
 	if err != nil {
 		return buildResult{}, err
 	}
-	if err := emitSite(siteRoot, result, plan, nil); err != nil {
-		return buildResult{}, err
+	if err := emitSite(siteRoot, result, plan, nil, deferSass); err != nil {
+		return buildResult{}, outputCheckError{err}
 	}
 	return result, nil
 }
+
+type outputCheckError struct{ err error }
+
+func (e outputCheckError) Error() string { return e.err.Error() }
+func (e outputCheckError) Unwrap() error { return e.err }
 
 func formatElapsed(d time.Duration) string {
 	if d < time.Second {

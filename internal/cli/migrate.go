@@ -15,12 +15,13 @@ import (
 )
 
 type migrateOptions struct {
-	source string
-	dest   string
-	from   string
-	urls   string
-	dryRun bool
-	check  bool
+	source      string
+	dest        string
+	from        string
+	urls        string
+	dryRun      bool
+	check       bool
+	compileSass bool
 }
 
 func parseMigrateFlags(args []string) (migrateOptions, error) {
@@ -32,6 +33,7 @@ func parseMigrateFlags(args []string) (migrateOptions, error) {
 	fs.StringVar(&opts.urls, "urls", migrate.KeepURLs, "keep or redirect")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "print the report without writing")
 	fs.BoolVar(&opts.dryRun, "n", false, "print the report without writing")
+	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run Sass while validating trusted converted sites")
 	noCheck := fs.Bool("no-check", false, "skip building the migrated site")
 
 	positional, err := parseArgs(fs, args)
@@ -59,7 +61,7 @@ func runMigrate(stdout, stderr io.Writer, opts migrateOptions) int {
 		DryRun: opts.dryRun,
 	}
 	if opts.check {
-		run.Check = checkMigratedSite
+		run.Check = func(root string) error { return checkMigratedSite(root, opts.compileSass) }
 	}
 	result, err := migrate.Run(run)
 	if err != nil {
@@ -103,16 +105,23 @@ func firstWord(s string) string {
 
 // checkMigratedSite builds a migrated site in memory the way nida check
 // does, with drafts and future pages included so every page is tried.
-func checkMigratedSite(siteRoot string) error {
+func checkMigratedSite(siteRoot string, compileSass bool) error {
 	cfg, path, err := config.Load(config.Options{SiteRoot: siteRoot})
 	if err != nil {
 		return err
 	}
 	cfg.Diagnostics.Enabled = true
 	cfg.Drafts, cfg.Future = true, true
-	_, err = checkSite(siteRoot, cfg, path)
-	if errors.Is(err, pipeline.ErrSassUnavailable) {
+	_, err = checkSite(siteRoot, cfg, path, !compileSass)
+	switch {
+	case errors.Is(err, pipeline.ErrSassDeferred):
+		return fmt.Errorf("%w: use --compile-sass to validate SCSS on a trusted site", migrate.ErrCheckIncomplete)
+	case errors.Is(err, pipeline.ErrSassUnavailable):
 		return fmt.Errorf("%w: %v", migrate.ErrCheckIncomplete, err)
+	}
+	var outputErr outputCheckError
+	if errors.As(err, &outputErr) {
+		return fmt.Errorf("%w: %v", migrate.ErrOutputCheck, err)
 	}
 	return err
 }
