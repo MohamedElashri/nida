@@ -52,8 +52,8 @@ var Sources = []Source{hugoSource{}, jekyllSource{}, zolaSource{}, eleventySourc
 // ErrCheckIncomplete means validation needs an unavailable build tool.
 var ErrCheckIncomplete = errors.New("migration check incomplete")
 
-// ErrOutputCheck reports a publication problem after templates rendered.
-var ErrOutputCheck = errors.New("output validation failed")
+// ErrNonTemplateCheck reports a validation problem outside layout rendering.
+var ErrNonTemplateCheck = errors.New("validation failed")
 
 // Options configures a migration.
 type Options struct {
@@ -140,30 +140,31 @@ func Run(opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	target := dest
-	if opts.DryRun {
-		if target, err = os.MkdirTemp("", "nida-migrate-*"); err != nil {
+	parent := ""
+	if !opts.DryRun {
+		parent = filepath.Dir(dest)
+		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return nil, err
 		}
-		defer func() { _ = os.RemoveAll(target) }()
-	} else if err := os.MkdirAll(dest, 0o755); err != nil {
+	}
+	target, err := os.MkdirTemp(parent, ".nida-migrate-*")
+	if err != nil {
 		return nil, err
 	}
+	defer os.RemoveAll(target)
 
 	result, err := write(plan, target, opts, src)
 	if err != nil {
-		// Leave DEST as empty as it was, so the migration can be rerun.
-		if !opts.DryRun {
-			removeContents(dest)
-		}
 		return nil, err
 	}
 	if !opts.DryRun {
-		result.ReportPath = filepath.Join(dest, reportName)
-		if err := os.WriteFile(result.ReportPath, []byte(result.Markdown), 0o644); err != nil {
-			removeContents(dest)
+		if err := os.WriteFile(filepath.Join(target, reportName), []byte(result.Markdown), 0o644); err != nil {
 			return nil, err
 		}
+		if err := publishMigration(target, dest); err != nil {
+			return nil, err
+		}
+		result.ReportPath = filepath.Join(dest, reportName)
 	}
 	return result, nil
 }
@@ -181,15 +182,6 @@ func write(plan *Plan, target string, opts Options, src Source) (*Result, error)
 	}
 	countStats(plan)
 	return &Result{Report: plan.Report, Markdown: plan.Report.Markdown()}, nil
-}
-
-// removeContents empties a directory that migrate checked was empty
-// before writing to it.
-func removeContents(dir string) {
-	entries, _ := os.ReadDir(dir)
-	for _, entry := range entries {
-		_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
-	}
 }
 
 // pickSource returns the named source, or detects one.
@@ -359,7 +351,7 @@ func chooseTemplates(p *Plan, target string, src Source, check func(string) erro
 			return nil
 		}
 		checkErr := check(target)
-		if checkErr == nil || errors.Is(checkErr, ErrCheckIncomplete) || errors.Is(checkErr, ErrOutputCheck) {
+		if checkErr == nil || errors.Is(checkErr, ErrCheckIncomplete) || errors.Is(checkErr, ErrNonTemplateCheck) {
 			p.Report.TemplateSet = "translated from " + src.Title()
 			p.Report.Templates = len(p.candidates)
 			p.Report.Check = checkStatus(checkErr)
@@ -447,15 +439,39 @@ func countStats(p *Plan) {
 }
 
 func ensureEmpty(dir string) error {
-	entries, err := os.ReadDir(dir)
+	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	if !info.IsDir() {
+		return fmt.Errorf("destination %q must be an empty directory", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
 	if len(entries) > 0 {
 		return fmt.Errorf("destination %q is not empty; migrate writes a new site and will not overwrite files", dir)
+	}
+	return nil
+}
+
+func publishMigration(stage, dest string) error {
+	if err := ensureEmpty(dest); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o755)
+	if info, err := os.Lstat(dest); err == nil && info.IsDir() {
+		mode = info.Mode().Perm()
+	}
+	if err := os.Chmod(stage, mode); err != nil {
+		return err
+	}
+	if err := promoteMigration(stage, dest); err != nil {
+		return fmt.Errorf("publish migrated site to %q: %w", dest, err)
 	}
 	return nil
 }

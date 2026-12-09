@@ -1125,3 +1125,30 @@ func TestMigrateKeepsTranslatedTemplatesOnPublicationConflict(t *testing.T) {
 		t.Fatalf("expected translated templates to survive the conflict:\n%s", report)
 	}
 }
+
+func TestMigrateKeepsTranslatedTemplatesOnContentDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	fixture := os.DirFS(filepath.Join("..", "migrate", "testdata", "hugo-templates", "site"))
+	if err := os.CopyFS(source, fixture); err != nil {
+		t.Fatal(err)
+	}
+	post := filepath.Join(source, "content", "about.md")
+	body, err := os.ReadFile(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(post, append(body, []byte("\n[Missing](@/missing-example.md)\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 ||
+		!strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "broken internal link") {
+		t.Fatalf("expected a content diagnostic, stdout=%q stderr=%q", stdout, stderr)
+	}
+	report, err := os.ReadFile(filepath.Join(dest, "MIGRATION.md"))
+	if err != nil || !strings.Contains(string(report), "Templates: translated from Hugo") {
+		t.Fatalf("expected translated templates, report=%s, err=%v", report, err)
+	}
+}

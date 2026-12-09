@@ -108,7 +108,7 @@ func firstWord(s string) string {
 func checkMigratedSite(siteRoot string, compileSass bool) error {
 	cfg, path, err := config.Load(config.Options{SiteRoot: siteRoot})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", migrate.ErrNonTemplateCheck, err)
 	}
 	cfg.Diagnostics.Enabled = true
 	cfg.Drafts, cfg.Future = true, true
@@ -119,9 +119,10 @@ func checkMigratedSite(siteRoot string, compileSass bool) error {
 	case errors.Is(err, pipeline.ErrSassUnavailable):
 		return fmt.Errorf("%w: %v", migrate.ErrCheckIncomplete, err)
 	}
+	var layoutErr layoutError
 	var outputErr outputCheckError
-	if errors.As(err, &outputErr) {
-		return fmt.Errorf("%w: %v", migrate.ErrOutputCheck, err)
+	if err != nil && (!errors.As(err, &layoutErr) || errors.As(err, &outputErr)) {
+		return fmt.Errorf("%w: %w", migrate.ErrNonTemplateCheck, err)
 	}
 	return err
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/config"
@@ -28,17 +29,26 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 }
 
 func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile) (buildResult, error) {
-	images := templates.NewImageOutputs(emit)
+	images := templates.NewImageOutputs(func(path, source string, body io.Reader) error {
+		if err := emit(path, source, body); err != nil {
+			return outputCheckError{err}
+		}
+		return nil
+	})
 	state, err := site.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return buildResult{}, err
 	}
 	pages, err := render.RenderSiteWithImages(siteRoot, cfg, state, images)
 	if err != nil {
-		return buildResult{}, err
+		return buildResult{}, layoutError{err}
 	}
 	return buildResult{cfg: cfg, path: path, state: state, pages: pages}, nil
 }
+
+type layoutError struct{ error }
+
+func (e layoutError) Unwrap() error { return e.error }
 
 func generatedFiles(result buildResult) ([]feeds.Output, error) {
 	cfg := result.cfg
