@@ -1,8 +1,7 @@
 package pipeline
 
 import (
-	"bytes"
-	"crypto/sha256"
+	"context"
 	"fmt"
 	"image"
 	"image/gif"
@@ -11,12 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
-	"github.com/MohamedElashri/nida/internal/safepath"
 	"golang.org/x/image/draw"
 )
 
@@ -27,41 +26,110 @@ const (
 	MaxImageBytes     = 50 << 20
 )
 
-// ScaleImage resizes src to exactly width by height.
-func ScaleImage(src image.Image, width, height int) image.Image {
-	return scaleImage(opaqueFastPath(src), width, height)
+type resizeSource struct {
+	image.Image
+	op draw.Op
 }
 
-func opaqueFastPath(src image.Image) image.Image {
-	if opaque, ok := src.(*image.NRGBA); ok && opaque.Opaque() {
-		// With full alpha the layouts and pixel values are identical. Use
-		// the premultiplied fast path without copying the input pixels.
-		return &image.RGBA{Pix: opaque.Pix, Stride: opaque.Stride, Rect: opaque.Rect}
+func prepareResizeSource(src image.Image) resizeSource {
+	switch img := src.(type) {
+	case *image.NRGBA:
+		if img.Opaque() {
+			// With full alpha the layouts and pixel values are identical.
+			// Share the pixels with the premultiplied fast path.
+			return resizeSource{&image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}, draw.Src}
+		}
+	case *image.RGBA:
+		if img.Opaque() {
+			return resizeSource{img, draw.Src}
+		}
 	}
-	return src
+	return resizeSource{src, draw.Over}
 }
 
-func scaleImage(src image.Image, width, height int) image.Image {
+func scaleImage(src resizeSource, width, height int, filter draw.Interpolator) image.Image {
 	resized := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(resized, resized.Bounds(), src, src.Bounds(), draw.Over, nil)
+	filter.Scale(resized, resized.Bounds(), src.Image, src.Bounds(), src.op, nil)
 	return resized
 }
 
-// Encode writes img as JPEG, PNG, or GIF.
-func Encode(w io.Writer, img image.Image, format string, quality int) error {
-	if quality <= 0 || quality > 100 {
-		quality = 85
+// ImageEncoder applies the site's resize filter and format-specific settings.
+type ImageEncoder struct {
+	filterName string
+	filter     draw.Interpolator
+	quality    int
+	png        png.CompressionLevel
+}
+
+func NewImageEncoder(cfg config.ImageConfig) ImageEncoder {
+	encoder := ImageEncoder{quality: cfg.Quality, png: png.BestSpeed}
+	switch cfg.ResizeFilter {
+	case config.ImageFilterCatmullRom:
+		encoder.filter = draw.CatmullRom
+	case config.ImageFilterBilinear:
+		encoder.filterName, encoder.filter = config.ImageFilterBilinear, draw.BiLinear
+	default:
+		encoder.filterName, encoder.filter = config.ImageFilterApproxBilinear, draw.ApproxBiLinear
+	}
+	if cfg.PNGCompression == config.PNGCompressionDefault {
+		encoder.png = png.DefaultCompression
+	}
+	return encoder
+}
+
+// CacheSuffix identifies settings that change the bytes with the same source,
+// dimensions and JPEG quality. Catmull-Rom with standard PNG compression
+// retains the original cache keys and URLs.
+func (e ImageEncoder) CacheSuffix(format string) string {
+	suffix := ""
+	if e.filterName != "" {
+		suffix = "/" + e.filterName
+	}
+	if e.png == png.BestSpeed && (format == "" || format == "png") {
+		suffix += "/png_fast"
+	}
+	return suffix
+}
+
+func (e ImageEncoder) Resize(ctx context.Context, w io.Writer, src image.Image, width, height int, format string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return e.resize(ctx, w, prepareResizeSource(src), width, height, format)
+}
+
+func (e ImageEncoder) resize(ctx context.Context, w io.Writer, src resizeSource, width, height int, format string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	resized := scaleImage(src, width, height, e.filter)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	switch format {
 	case "jpeg":
-		return jpeg.Encode(w, img, &jpeg.Options{Quality: quality})
+		quality := e.quality
+		if quality <= 0 || quality > 100 {
+			quality = 85
+		}
+		return jpeg.Encode(w, resized, &jpeg.Options{Quality: quality})
 	case "png":
-		return png.Encode(w, img)
+		return (&png.Encoder{CompressionLevel: e.png}).Encode(w, resized)
 	case "gif":
-		return gif.Encode(w, img, nil)
+		return gif.Encode(w, resized, nil)
 	default:
 		return fmt.Errorf("unsupported image format %q", format)
 	}
+}
+
+// scratchBytes accounts for one destination and, for the kernel filters,
+// the four-channel float64 intermediate across the source's full height.
+func (e ImageEncoder) scratchBytes(sourceWidth, sourceHeight, width int) int64 {
+	if e.filterName != config.ImageFilterApproxBilinear {
+		return 36 * int64(width) * int64(sourceHeight)
+	}
+	height := max(1, int64(sourceHeight)*int64(width)/int64(sourceWidth))
+	return 4 * int64(width) * height
 }
 
 // ResizeVariants writes name.<width>w.ext variants of a bundle image into
@@ -74,32 +142,11 @@ func ResizeVariants(srcPath, dstDir string, cfg config.SiteConfig) error {
 }
 
 func EmitBundleVariants(root, src, rel string, cfg config.SiteConfig, emit EmitFile, opts EmitOptions) error {
-	if !IsImageFile(rel) {
-		return nil
-	}
-	file, err := safepath.OpenFile(root, src)
-	if err != nil {
+	batch := NewImageBatch(cfg, opts)
+	if err := batch.AddBundle(root, src, rel, emit); err != nil {
 		return err
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, MaxImageBytes+1))
-	if err != nil {
-		return err
-	}
-	return emitImageVariants(data, rel, src, cfg, false, opts, emit)
-}
-
-// ImageVariantCache keeps a bounded set of encoded derivatives for one
-// preview session. The asset pipeline calls it from a single build at a time.
-type ImageVariantCache struct {
-	entries map[variantKey][]imageVariant
-	bytes   int
-}
-
-type variantKey struct {
-	source  [sha256.Size]byte
-	widths  string
-	quality int
+	return batch.Flush()
 }
 
 type imageVariant struct {
@@ -107,102 +154,15 @@ type imageVariant struct {
 	data  []byte
 }
 
-const imageCacheLimit = 64 << 20
-const imageCacheEntries = 4096
-
-func emitImageVariants(data []byte, rel, source string, cfg config.SiteConfig, strict bool, opts EmitOptions, emit EmitFile) error {
-	ctx := opts.ctx()
-	if err := ctx.Err(); err != nil {
-		return err
+// Keep simultaneous resize allocations bounded, with room for one image
+// even when its largest derivative exceeds the scratch budget.
+func imageVariantWorkers(header image.Config, widths []int, encoder ImageEncoder) int {
+	if len(widths) < 2 {
+		return 1
 	}
-	if len(data) > MaxImageBytes {
-		if strict {
-			return fmt.Errorf("image %q exceeds maximum size of %d bytes", source, MaxImageBytes)
-		}
-		return nil
-	}
-	widths := imageTargetWidths(cfg.Pipeline.Images)
-	ext := filepath.Ext(rel)
-	base := strings.TrimSuffix(rel, ext)
-	write := func(variant imageVariant) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		name := base + "." + strconv.Itoa(variant.width) + "w" + ext
-		return emit(name, source+" (resized image)", bytes.NewReader(variant.data))
-	}
-	cache := opts.ImageCache
-	var key variantKey
-	if cache != nil {
-		key = variantKey{source: sha256.Sum256(data), quality: cfg.Pipeline.Images.Quality, widths: fmt.Sprint(widths)}
-		if cached, ok := cache.entries[key]; ok {
-			for _, variant := range cached {
-				if err := write(variant); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-	}
-	header, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || !ValidDimensions(header.Width, header.Height) {
-		if strict {
-			return fmt.Errorf("invalid image or dimensions for %q", source)
-		}
-		return nil
-	}
-	src, format, err := image.Decode(bytes.NewReader(data))
-	if err != nil || (format != "jpeg" && format != "png" && format != "gif") {
-		if strict {
-			return fmt.Errorf("cannot resize image %q", source)
-		}
-		return nil
-	}
-	src = opaqueFastPath(src)
-	keep := cache != nil && len(cache.entries) < imageCacheEntries
-	var variants []imageVariant
-	var size int
-	for _, width := range widths {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if width <= 0 || width > MaxImageDimension {
-			return fmt.Errorf("invalid image target width %d", width)
-		}
-		if width >= header.Width {
-			continue
-		}
-		height := max(1, header.Height*width/header.Width)
-		resized := scaleImage(src, width, height)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var out bytes.Buffer
-		if err := Encode(&out, resized, format, cfg.Pipeline.Images.Quality); err != nil {
-			return err
-		}
-		variant := imageVariant{width: width, data: out.Bytes()}
-		if err := write(variant); err != nil {
-			return err
-		}
-		if keep {
-			size += cap(variant.data)
-			if size <= imageCacheLimit-cache.bytes {
-				variants = append(variants, variant)
-			} else {
-				keep = false
-				variants = nil
-			}
-		}
-	}
-	if keep {
-		if cache.entries == nil {
-			cache.entries = make(map[variantKey][]imageVariant)
-		}
-		cache.entries[key] = variants
-		cache.bytes += size
-	}
-	return nil
+	const scratchBudget = 192 << 20
+	perVariant := encoder.scratchBytes(header.Width, header.Height, widths[len(widths)-1])
+	return max(1, min(runtime.GOMAXPROCS(0), 4, int(scratchBudget/perVariant)))
 }
 
 func ValidDimensions(width, height int) bool {
@@ -213,6 +173,11 @@ func ValidDimensions(width, height int) bool {
 		return false
 	}
 	return width <= MaxImagePixels/height
+}
+
+func variantName(rel string, width int) string {
+	ext := filepath.Ext(rel)
+	return strings.TrimSuffix(rel, ext) + "." + strconv.Itoa(width) + "w" + ext
 }
 
 func imageTargetWidths(cfg config.ImageConfig) []int {

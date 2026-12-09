@@ -36,10 +36,11 @@ type SiteIndex struct {
 }
 
 func Load(siteRoot string, cfg config.SiteConfig) (State, error) {
-	return LoadWithImages(siteRoot, cfg, nil)
+	return LoadForBuild(siteRoot, cfg, nil, nil)
 }
 
-func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.ImageOutputs) (State, error) {
+// LoadForBuild discovers and renders a site, optionally reusing preview Markdown.
+func LoadForBuild(siteRoot string, cfg config.SiteConfig, images *templates.ImageOutputs, cache *markdown.PageCache) (State, error) {
 	pages, sections, err := content.Discover(siteRoot, cfg)
 	if err != nil {
 		return State{}, err
@@ -68,7 +69,7 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.Im
 	}
 	env := markdown.Env{Lookup: pathLookup, Shortcodes: codes, Images: NewImages(siteRoot, cfg), Translate: tr.Lookup}
 
-	renderedPages, err := markdown.RenderPages(pages, cfg, env)
+	renderedPages, err := cache.RenderPages(pages, cfg, env, tr)
 	if err != nil {
 		return State{}, err
 	}

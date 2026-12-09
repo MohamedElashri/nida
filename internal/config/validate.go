@@ -107,6 +107,16 @@ func Validate(cfg SiteConfig) error {
 			problems = append(problems, err.Error())
 		}
 	}
+	switch cfg.Pipeline.Images.ResizeFilter {
+	case "", ImageFilterCatmullRom, ImageFilterBilinear, ImageFilterApproxBilinear:
+	default:
+		problems = append(problems, "pipeline.images.resize_filter must be catmull_rom, bilinear, or approx_bilinear")
+	}
+	switch cfg.Pipeline.Images.PNGCompression {
+	case "", PNGCompressionDefault, PNGCompressionFast:
+	default:
+		problems = append(problems, "pipeline.images.png_compression must be default or fast")
+	}
 	if cfg.Pipeline.Images.Enabled {
 		for _, width := range cfg.Pipeline.Images.Widths {
 			if width <= 0 {

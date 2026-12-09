@@ -26,7 +26,7 @@ The full build flow is:
 
 Markdown rendering, page rendering, and page writes run in parallel.
 
-Serve mode uses the same build and publish pipeline each time the site tree changes.
+Serve mode uses the same build and publish pipeline each time the site tree changes. It keeps a bounded cache of page Markdown results within the preview session. Nida rechecks image information on a cache hit and clears the cache when content routes, translations, or Markdown settings change. Pages with shortcode syntax render on every build so their templates can read current inputs and emit assets.
 
 ## Working Rules
 

@@ -2,6 +2,14 @@
 
 All notable changes to Nida are documented here.
 
+## [0.8.9] - 2026-12-09
+
+### Changed
+* Cache responsive images between builds and process images and page writes in parallel.
+* Default to faster resizing and PNG encoding, and generate only referenced image variants. Set `referenced_only = false` for variants used only by CSS, JavaScript, or external links. Use `resize_filter = "catmull_rom"` to restore the previous filter.
+* Reuse unchanged Markdown in previews and detect completed saves sooner on Linux.
+* Speed up `nida check` with parallel image validation. The command still writes no output.
+
 ## [0.8.8] - 2026-12-09
 
 ### Security

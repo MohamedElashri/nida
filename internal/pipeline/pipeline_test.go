@@ -222,7 +222,7 @@ func TestScaleImageOpaqueFastPathMatchesCatmullRom(t *testing.T) {
 	}
 	want := image.NewRGBA(image.Rect(0, 0, 5, 4))
 	draw.CatmullRom.Scale(want, want.Bounds(), src, src.Bounds(), draw.Over, nil)
-	got := ScaleImage(src, 5, 4).(*image.RGBA)
+	got := scaleImage(prepareResizeSource(src), 5, 4, draw.CatmullRom).(*image.RGBA)
 	if !bytes.Equal(got.Pix, want.Pix) {
 		t.Fatal("opaque fast path changed the resized pixels")
 	}
@@ -242,7 +242,7 @@ func TestPreviewImageVariantsReuseAndInvalidateEncodedBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		var output []byte
-		err := emitImageVariants(input.Bytes(), rel+".png", "source", cfg, true, opts, func(name, _ string, body io.Reader) error {
+		err := emitTestImage(input.Bytes(), rel+".png", "source", cfg, true, opts, func(name, _ string, body io.Reader) error {
 			if name != rel+".2w.png" {
 				t.Errorf("output name = %q", name)
 			}
@@ -280,7 +280,7 @@ func TestPreviewImageVariantsStopAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	calls := 0
-	err := emitImageVariants(input.Bytes(), "example.png", "source", cfg, true, EmitOptions{Context: ctx}, func(_, _ string, _ io.Reader) error {
+	err := emitTestImage(input.Bytes(), "example.png", "source", cfg, true, EmitOptions{Context: ctx}, func(_, _ string, _ io.Reader) error {
 		calls++
 		cancel()
 		return nil
@@ -288,4 +288,46 @@ func TestPreviewImageVariantsStopAfterCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("canceled build emitted %d variants, err=%v", calls, err)
 	}
+}
+
+func TestPlanOnlyKeepsFingerprintedImagePaths(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.Images.Enabled = true
+	cfg.Pipeline.Images.Widths = []int{2}
+	cfg.Pipeline.Images.Presets = nil
+	cfg.Pipeline.Fingerprint = true
+	static := filepath.Join(root, cfg.StaticDir)
+	if err := os.Mkdir(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 5, 5))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "sample.png"), pngData.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	emit := func(_, _ string, _ io.Reader) error { return nil }
+	built, err := EmitStatic(root, cfg, emit, EmitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, err := EmitStatic(root, cfg, emit, EmitOptions{PlanOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const variant = "sample.2w.png"
+	if built[variant] == "" || planned[variant] != built[variant] {
+		t.Fatalf("planned fingerprint %q, want %q", planned[variant], built[variant])
+	}
+}
+
+func emitTestImage(data []byte, rel, source string, cfg config.SiteConfig, strict bool, opts EmitOptions, emit EmitFile) error {
+	batch := NewImageBatch(cfg, opts)
+	if err := batch.add(data, rel, source, strict, opts.PlanOnly, emit); err != nil {
+		return err
+	}
+	return batch.Flush()
 }

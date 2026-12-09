@@ -2,6 +2,7 @@ package templates
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -66,7 +67,7 @@ func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutpu
 		rel, ok := outputs.requests[req]
 		if !ok {
 			var err error
-			rel, err = outputs.resize(absRoot, roots(), outputDir, publicationDir, req, cfg.Pipeline.Images.Quality)
+			rel, err = outputs.resize(absRoot, roots(), outputDir, publicationDir, req, cfg.Pipeline.Images)
 			if err != nil {
 				return "", err
 			}
@@ -76,7 +77,7 @@ func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutpu
 	}
 }
 
-func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publicationDir string, req imageRequest, quality int) (string, error) {
+func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publicationDir string, req imageRequest, cfg config.ImageConfig) (string, error) {
 	data := readImageSource(root, roots, outputDir, publicationDir, req.path)
 	header, sourceFormat, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || !pipeline.ValidDimensions(header.Width, header.Height) {
@@ -84,8 +85,9 @@ func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publ
 	}
 
 	ext, encoding := imageFormats(req.format, sourceFormat)
+	encoder := pipeline.NewImageEncoder(cfg)
 	hash := sha256.New()
-	_, _ = fmt.Fprintf(hash, "nida-resize-v1/%d/%d/%s/%d\x00", req.width, req.height, encoding, quality)
+	_, _ = fmt.Fprintf(hash, "nida-resize-v1/%d/%d/%s/%d%s\x00", req.width, req.height, encoding, cfg.Quality, encoder.CacheSuffix(encoding))
 	_, _ = hash.Write(data)
 	basename := path.Base(req.path)
 	name := strings.TrimSuffix(basename, path.Ext(basename)) + "." + hex.EncodeToString(hash.Sum(nil)[:16]) + ext
@@ -99,7 +101,7 @@ func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publ
 	}
 	if outputs.emit != nil {
 		var out bytes.Buffer
-		if err := pipeline.Encode(&out, pipeline.ScaleImage(src, req.width, req.height), encoding, quality); err != nil {
+		if err := encoder.Resize(context.Background(), &out, src, req.width, req.height, encoding); err != nil {
 			return "", fmt.Errorf("resize image %q: %w", req.path, err)
 		}
 		if err := outputs.emit(rel, fmt.Sprintf("template image derivative from %q", req.path), &out); err != nil {

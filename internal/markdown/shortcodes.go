@@ -95,7 +95,7 @@ type shortcodeResult struct {
 }
 
 func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcodeResult, error) {
-	if !strings.Contains(source, "{{<") && !strings.Contains(source, "{%") {
+	if !hasShortcodeSyntax(source) {
 		return shortcodeResult{Source: source}, nil
 	}
 	code := literalRanges(source)

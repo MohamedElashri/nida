@@ -62,11 +62,11 @@ func checkSite(siteRoot string, cfg config.SiteConfig, configPath string, deferS
 	if err != nil {
 		return buildResult{}, outputCheckError{err}
 	}
-	result, err := renderBuildState(siteRoot, cfg, configPath, plan.Emit)
+	result, err := renderBuildState(siteRoot, cfg, configPath, plan.Emit, nil)
 	if err != nil {
 		return buildResult{}, err
 	}
-	if err := emitSite(siteRoot, result, plan, nil, pipeline.EmitOptions{DeferSass: deferSass}); err != nil {
+	if err := emitSite(siteRoot, result, plan, nil, pipeline.EmitOptions{DeferSass: deferSass, PlanOnly: true}); err != nil {
 		return buildResult{}, outputCheckError{err}
 	}
 	return result, nil

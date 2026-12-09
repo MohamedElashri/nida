@@ -10,7 +10,6 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
-	"golang.org/x/net/html"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
@@ -119,7 +118,6 @@ func CheckImages(site, document *url.URL, source string, hasFile func(string) bo
 	if baseReference != nil {
 		base = document.ResolveReference(baseReference)
 	}
-	tokens := html.NewTokenizer(strings.NewReader(source))
 	var issues []Issue
 	seen := map[string]bool{}
 	check := func(value string) {
@@ -144,24 +142,8 @@ func CheckImages(site, document *url.URL, source string, hasFile func(string) bo
 			issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("missing image asset %q (output %q)", value, target)})
 		}
 	}
-	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
-		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
-			continue
-		}
-		token := tokens.Token()
-		if token.Data != "img" && token.Data != "source" {
-			continue
-		}
-		for _, attr := range token.Attr {
-			switch {
-			case token.Data == "img" && attr.Key == "src":
-				check(attr.Val)
-			case attr.Key == "srcset":
-				for start, end := range htmlrefs.SrcsetURLs(attr.Val) {
-					check(attr.Val[start:end])
-				}
-			}
-		}
+	for value := range htmlrefs.ImageURLs(source) {
+		check(value)
 	}
 	return issues
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/feeds"
+	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
@@ -25,17 +26,17 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 		config.BasePath(cfg.BaseURL) != config.BasePath(previous.cfg.BaseURL) {
 		return buildResult{}, fmt.Errorf("restart serve to apply changes to output_dir, server settings, or the base URL path")
 	}
-	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions())
+	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions(), opts.markdownCache)
 }
 
-func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile) (buildResult, error) {
+func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile, cache *markdown.PageCache) (buildResult, error) {
 	images := templates.NewImageOutputs(func(path, source string, body io.Reader) error {
 		if err := emit(path, source, body); err != nil {
 			return outputCheckError{err}
 		}
 		return nil
 	})
-	state, err := site.LoadWithImages(siteRoot, cfg, images)
+	state, err := site.LoadForBuild(siteRoot, cfg, images, cache)
 	if err != nil {
 		return buildResult{}, err
 	}

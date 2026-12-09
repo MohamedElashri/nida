@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/diagnostics"
+	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/route"
+	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error, opts pipeline.EmitOptions) error {
@@ -22,10 +26,15 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 			return err
 		}
 	}
-	for _, page := range result.pages {
-		if err := plan.Page(page); err != nil {
+	if err := plan.Pages(opts.Context, result.pages); err != nil {
+		return err
+	}
+	if images := result.cfg.Pipeline.Images; images.Enabled && images.ReferencedOnly {
+		paths, err := referencedImages(opts.Context, result)
+		if err != nil {
 			return err
 		}
+		opts.ReferencedImages = paths
 	}
 	manifest, err := pipeline.EmitStatic(siteRoot, result.cfg, plan.Emit, opts)
 	deferred := errors.Is(err, pipeline.ErrSassDeferred)
@@ -49,7 +58,7 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit, opts); err != nil {
 		return err
 	}
-	if err := checkPublishedImages(result, plan); err != nil {
+	if err := checkPublishedImages(result, plan, manifest); err != nil {
 		return err
 	}
 	if deferred {
@@ -58,7 +67,7 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 	return nil
 }
 
-func checkPublishedImages(result buildResult, plan *output.Plan) error {
+func checkPublishedImages(result buildResult, plan *output.Plan, manifest pipeline.Manifest) error {
 	if !result.cfg.Diagnostics.Enabled {
 		return nil
 	}
@@ -66,13 +75,20 @@ func checkPublishedImages(result buildResult, plan *output.Plan) error {
 	if err != nil {
 		return err
 	}
+	hasFile := func(path string) bool {
+		if plan.HasFile(path) {
+			return true
+		}
+		fingerprinted, ok := manifest[path]
+		return ok && plan.HasFile(fingerprinted)
+	}
 	var issues []diagnostics.Issue
 	for _, page := range result.pages {
 		location, err := url.Parse(route.CanonicalURL(result.cfg.BaseURL, page.URL))
 		if err != nil {
 			return err
 		}
-		issues = append(issues, diagnostics.CheckImages(base, location, page.Content, plan.HasFile, page.URL == render.NotFoundURL)...)
+		issues = append(issues, diagnostics.CheckImages(base, location, page.Content, hasFile, page.URL == render.NotFoundURL)...)
 	}
 	if len(issues) > 0 {
 		return diagnostics.Error{Issues: issues}
@@ -80,14 +96,28 @@ func checkPublishedImages(result buildResult, plan *output.Plan) error {
 	return nil
 }
 
-func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts pipeline.EmitOptions) (buildResult, error) {
+func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts pipeline.EmitOptions, cache *markdown.PageCache) (buildResult, error) {
 	if opts.Context != nil {
 		if err := opts.Context.Err(); err != nil {
 			return buildResult{}, err
 		}
 	}
+	if cfg.Pipeline.Images.Enabled && opts.ImageCache == nil {
+		opts.ImageCache = &pipeline.ImageVariantCache{}
+	}
 	var result buildResult
 	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
+		var journal *os.Root
+		if cfg.Pipeline.Images.Enabled {
+			state, err := safepath.Join(siteRoot, filepath.Dir(stage))
+			if err == nil {
+				journal, err = safepath.OpenDirectory(siteRoot, state)
+			}
+			if err == nil {
+				defer journal.Close()
+				opts.ImageCache.StartBuild(journal)
+			}
+		}
 		emit := func(name, source string, body io.Reader) error {
 			if opts.Context != nil {
 				if err := opts.Context.Err(); err != nil {
@@ -97,7 +127,7 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts
 			return plan.Emit(name, source, body)
 		}
 		var err error
-		result, err = renderBuildState(siteRoot, cfg, configPath, emit)
+		result, err = renderBuildState(siteRoot, cfg, configPath, emit, cache)
 		if err != nil {
 			return err
 		}
@@ -106,10 +136,21 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts
 			stagedConfig.OutputDir = stage
 			return pipeline.RewriteOutputFiles(siteRoot, stagedConfig, manifest)
 		}, opts)
-		if err != nil || opts.Context == nil {
+		if err != nil {
 			return err
 		}
-		return opts.Context.Err()
+		if opts.Context != nil {
+			if err := opts.Context.Err(); err != nil {
+				return err
+			}
+		}
+		if journal != nil {
+			_ = opts.ImageCache.Save(journal)
+		}
+		if opts.Context != nil {
+			return opts.Context.Err()
+		}
+		return nil
 	})
 	if errors.Is(err, pipeline.ErrSassDeferred) {
 		err = errSassOptIn
