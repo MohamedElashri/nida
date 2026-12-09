@@ -31,7 +31,7 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	if err := output.ValidateWritePlan(opts.siteRoot, cfg, pages, buildArtifactList(cfg, state.Index)); err != nil {
+	if _, err := emitSite(opts.siteRoot, buildResult{cfg: cfg, state: state, pages: pages}, output.NewPlan(nil)); err != nil {
 		return writeCommandError(stderr, err)
 	}
 

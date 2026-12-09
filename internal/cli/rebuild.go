@@ -290,17 +290,31 @@ func writeGenerated(siteRoot string, result buildResult) error {
 		}
 	}
 
-	files, err := feeds.GenerateAll(cfg, result.state.Index)
+	files, err := generatedFiles(result)
 	if err != nil {
 		return err
+	}
+	for _, file := range files {
+		if err := output.WriteFile(siteRoot, cfg, file.Filename, file.Content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func generatedFiles(result buildResult) ([]feeds.Output, error) {
+	cfg := result.cfg
+	files, err := feeds.GenerateAll(cfg, result.state.Index)
+	if err != nil {
+		return nil, err
 	}
 	sitemapOutput, err := sitemap.Generate(cfg, result.state, result.pages)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	searchOutput, err := searchindex.Generate(cfg, result.state)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if sitemapOutput != nil {
 		files = append(files, feeds.Output{Filename: sitemapOutput.Filename, Content: sitemapOutput.Content})
@@ -313,15 +327,10 @@ func writeGenerated(siteRoot string, result buildResult) error {
 	}
 	libFiles, err := bundledFiles(result.pages)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	files = append(files, libFiles...)
-	for _, file := range files {
-		if err := output.WriteFile(siteRoot, cfg, file.Filename, file.Content); err != nil {
-			return err
-		}
-	}
-	return nil
+	return files, nil
 }
 
 // bundledFiles returns the files of each bundled library a page links to.

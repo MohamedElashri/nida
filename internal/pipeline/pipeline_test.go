@@ -28,7 +28,7 @@ func TestProcessCompilesThemeSCSSWithoutSiteStaticDir(t *testing.T) {
 
 	binDir := t.TempDir()
 	sassPath := filepath.Join(binDir, "sass")
-	sassScript := "#!/bin/sh\nout=\"$4\"\nmkdir -p \"${out%/*}\"\nprintf 'compiled css\\n' > \"$out\"\n"
+	sassScript := "#!/bin/sh\nprintf 'compiled css\\n'\n"
 	if err := os.WriteFile(sassPath, []byte(sassScript), 0o755); err != nil {
 		t.Fatalf("write fake sass: %v", err)
 	}

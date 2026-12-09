@@ -18,7 +18,6 @@ import (
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/config"
-	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/scaffold"
@@ -372,16 +371,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	if err := output.WriteSite(opts.siteRoot, result.cfg, result.pages); err != nil {
-		return buildResult{}, err
-	}
-	if err := writeGenerated(opts.siteRoot, result); err != nil {
-		return buildResult{}, err
-	}
-	if err := assets.Copy(opts.siteRoot, result.cfg); err != nil {
-		return buildResult{}, err
-	}
-	if err := assets.CopyPageBundles(opts.siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index)); err != nil {
+	if err := publishSite(opts.siteRoot, result); err != nil {
 		return buildResult{}, err
 	}
 	return result, nil

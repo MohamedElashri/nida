@@ -356,3 +356,44 @@ func CopyPageBundles(siteRoot string, cfg config.SiteConfig, pages []BundlePage)
 
 	return nil
 }
+
+// EmitBundles sends bundle resources and generated variants through the same
+// destination registry as pages and static files.
+func EmitBundles(siteRoot string, cfg config.SiteConfig, pages []BundlePage, emit pipeline.EmitFile) error {
+	contentRoot, err := safepath.Join(siteRoot, cfg.ContentDir)
+	if err != nil {
+		return err
+	}
+	for _, page := range pages {
+		sourceDir, err := safepath.Join(contentRoot, page.BundleDir)
+		if err != nil {
+			return err
+		}
+		outputDir := strings.TrimPrefix(route.Dir(page.URL), "/")
+		for _, resource := range page.Resources {
+			src, err := safepath.Join(sourceDir, resource)
+			if err != nil {
+				return err
+			}
+			rel := path.Join(outputDir, filepath.ToSlash(resource))
+			if err := emitBundleFile(siteRoot, src, rel, emit); err != nil {
+				return err
+			}
+			if cfg.Pipeline.Images.Enabled {
+				if err := pipeline.EmitBundleVariants(siteRoot, src, rel, cfg, emit); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func emitBundleFile(siteRoot, src, rel string, emit pipeline.EmitFile) error {
+	input, err := safepath.OpenFile(siteRoot, src)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	return emit(rel, src, input)
+}

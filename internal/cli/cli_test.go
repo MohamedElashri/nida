@@ -733,3 +733,39 @@ func TestBuildRefusesBundleResourceClash(t *testing.T) {
 		t.Fatalf("expected a resource clash error, got code=%d stderr=%s", code, stderr.String())
 	}
 }
+
+func TestOutputCollisionKeepsPreviousBuild(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	home := filepath.Join(dir, "public", "index.html")
+	before, err := os.ReadFile(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The root page owns index.html, so a feed cannot use it as a directory.
+	raw = bytes.Replace(raw, []byte(`filename = "feed.xml"`), []byte(`filename = "index.html/feed.xml"`), 1)
+	if err := os.WriteFile(cfg, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"check", "build"} {
+		stderr.Reset()
+		if code := run(stdout, stderr, []string{command, dir}); code == 0 || !strings.Contains(stderr.String(), "as a file") {
+			t.Fatalf("%s must reject the collision, got %d: %s", command, code, stderr)
+		}
+	}
+	after, err := os.ReadFile(home)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("previous output changed: %v", err)
+	}
+}
