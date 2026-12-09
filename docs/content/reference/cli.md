@@ -89,6 +89,8 @@ Flags:
 - `--output`, `-o`: override `output_dir` (relative to the site root)
 - `--port`, `-p`: override the configured server port
 
+When a previous publication is available, preview serves it while the initial rebuild runs. Later rebuilds reuse unchanged image variants. Ctrl+C cancels the build and closes preview.
+
 ## Check
 
 ```bash

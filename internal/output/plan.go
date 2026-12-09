@@ -36,11 +36,11 @@ func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan
 		return nil, err
 	}
 	plan := NewPlan(nil)
-	return plan, plan.addPublicationMarker()
+	return plan, plan.addPublicationMarker(cfg)
 }
 
-func (p *Plan) addPublicationMarker() error {
-	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(safepath.PublicationMarker))
+func (p *Plan) addPublicationMarker(cfg config.SiteConfig) error {
+	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(previewMarker(cfg)))
 }
 
 func (p *Plan) Page(page render.Page) error {

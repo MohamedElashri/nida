@@ -1,6 +1,7 @@
 package output
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -77,7 +78,7 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 		return err
 	}
 	plan := NewPlan(stage)
-	buildErr := plan.addPublicationMarker()
+	buildErr := plan.addPublicationMarker(cfg)
 	if buildErr == nil {
 		buildErr = generate(plan, next)
 	}
@@ -101,6 +102,17 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	// cleaned up by the next build when no readers have it open.
 	_ = root.RemoveAll(previous)
 	return nil
+}
+
+// CanServePublished checks that existing output was published for the
+// same base URL and visibility settings as this preview.
+func CanServePublished(siteRoot, outputDir string, cfg config.SiteConfig) bool {
+	return safepath.PublishedOutputMarker(siteRoot, outputDir) == previewMarker(cfg)
+}
+
+func previewMarker(cfg config.SiteConfig) string {
+	settings := fmt.Sprintf("%q %t %t", cfg.BaseURL, cfg.Drafts, cfg.Future)
+	return safepath.PublicationMarker + fmt.Sprintf("%x\n", sha256.Sum256([]byte(settings)))
 }
 
 func claimPublicationState(root *os.Root, state string) error {

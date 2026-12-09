@@ -128,6 +128,7 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 
 	srv := &http.Server{
 		Handler:           handler,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -142,7 +143,8 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 
 	go func() {
 		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
+		// Preview requests, including event streams, end with the session.
+		_ = srv.Close()
 	}()
 
 	go func() {

@@ -132,3 +132,20 @@ func TestPublicationRejectsAliasOfRecoveryState(t *testing.T) {
 		t.Fatalf("check should reject an alias of recovery state: %v", err)
 	}
 }
+
+func TestPreviewCanReuseOutputOnlyWithMatchingVisibility(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.Drafts = true
+	if err := Publish(root, cfg, "", func(_ *Plan, _ string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, cfg.OutputDir)
+	if !CanServePublished(root, output, cfg) {
+		t.Fatal("matching publication was not reusable")
+	}
+	cfg.Drafts = false
+	if CanServePublished(root, output, cfg) {
+		t.Fatal("preview exposed a build that included drafts")
+	}
+}
