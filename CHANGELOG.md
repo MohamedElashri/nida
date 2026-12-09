@@ -2,6 +2,20 @@
 
 All notable changes to Nida are documented here.
 
+## [0.8.8] - 2026-12-09
+
+### Security
+* Keep project files out of root content discovery and protect destination files during migration.
+* Require `--compile-sass` to run Sass on trusted sites.
+
+### Fixed
+* Keep shortcode examples literal in code and comments. Skip image generation for unpublished pages.
+* Correct encoded URLs, asset fingerprints, and responsive image checks. Use root-relative or absolute image URLs on custom 404 pages.
+* Reject output paths that collide across filesystems. Stream preview assets and recover after Linux watcher overflow.
+
+### Changed
+* Update regexp2 to 2.14.0 and actions/setup-go to 7.1.0.
+
 ## [0.8.7] - 2026-12-09
 
 ### Security
