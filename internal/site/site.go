@@ -109,7 +109,8 @@ func buildIndex(pages []content.Page, sections []content.Section, cfg config.Sit
 		if err != nil {
 			return SiteIndex{}, nil, err
 		}
-		sortedPages[i].URL = routed
+		sortedPages[i].Route = routed
+		sortedPages[i].URL = routes.EscapePath(routed)
 
 		if existing, exists := index.RouteRegistry[routed]; exists {
 			return SiteIndex{}, nil, fmt.Errorf("route conflict for %q between %q and %q", routed, existing, sortedPages[i].RelativePath)

@@ -514,7 +514,7 @@ func bundlePagesFromIndex(index site.SiteIndex) []assets.BundlePage {
 	for _, p := range index.AllPages {
 		if p.IsBundle && len(p.Resources) > 0 {
 			bundles = append(bundles, assets.BundlePage{
-				URL:       p.URL,
+				URL:       p.OutputRoute(),
 				BundleDir: p.BundleDir,
 				Resources: p.Resources,
 			})

@@ -590,7 +590,7 @@ notes = "/{year}/{month}/{slug}.html"
 
 	public := filepath.Join(root, "public")
 	for path, want := range map[string]string{
-		"legacy/guide notes.html":     "post /legacy/guide notes.html",
+		"legacy/guide notes.html":     "post /legacy/guide%20notes.html",
 		"old/guide notes/index.html":  "https://example.com/legacy/guide%20notes.html",
 		"legacy/exact.html":           "post /legacy/exact.html",
 		"elsewhere/folder/index.html": "post /elsewhere/folder/",
@@ -1186,5 +1186,40 @@ func TestSiteCommandsRequireOptInForSass(t *testing.T) {
 	stderr := &bytes.Buffer{}
 	if code := run(&bytes.Buffer{}, stderr, []string{"check", "--compile-sass", dir}); code == 0 || !strings.Contains(stderr.String(), "requires the 'sass' CLI") {
 		t.Errorf("check with opt-in returned %d, %s", code, stderr)
+	}
+}
+
+func TestBuildUsesEscapedPageURLInTemplatesAndSearch(t *testing.T) {
+	dir := t.TempDir()
+	stderr := &bytes.Buffer{}
+	if code := run(&bytes.Buffer{}, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, body := range map[string]string{
+		"content/posts/literal/index.md":  "+++\ntitle = \"Literal percent\"\npath = \"/labels%2520/\"\n+++\n[Literal](@/posts/literal/index.md)\n",
+		"content/posts/literal/asset.txt": "bundle resource",
+		"templates/index.html":            "{{ define \"index\" }}{{ range .Index.AllPages }}<a href=\"{{ .URL }}\">{{ .Title }}</a>{{ end }}{{ end }}",
+	} {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(&bytes.Buffer{}, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, want := range map[string]string{
+		"index.html":           "href=\"/labels%2520/\"",
+		"labels%20/index.html": "href=\"/labels%2520/\"",
+		"labels%20/asset.txt":  "bundle resource",
+		"search_index.en.js":   "\"/labels%2520/\"",
+	} {
+		raw, err := os.ReadFile(filepath.Join(dir, "public", filepath.FromSlash(name)))
+		if err != nil || !bytes.Contains(raw, []byte(want)) {
+			t.Errorf("%s needs %q: %v", name, want, err)
+		}
 	}
 }

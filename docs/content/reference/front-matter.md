@@ -42,7 +42,7 @@ tags = ["docs"]
 
 `slug` overrides the route slug derived from the file name.
 
-`path` sets the page's URL exactly, overriding `slug` and the section's [permalinks](@/guide/configuration.md#permalinks). It is the same field as in Zola. `path = "about/team"` publishes the page at `/about/team/`. A path that ends in a page or feed extension (`.html`, `.htm`, `.php`, `.xml`, `.json`, `.txt`, and similar) names that file: `path = "/2024/05/01/launch.html"` writes `launch.html` instead of a directory with an `index.html`, which keeps URLs from generators that end them in `.html`. Percent escapes in explicit paths and aliases are decoded once. Use `%25` for a literal percent sign.
+`path` sets the page's URL exactly, overriding `slug` and the section's [permalinks](@/guide/configuration.md#permalinks). It is the same field as in Zola. `path = "about/team"` publishes the page at `/about/team/`. A path that ends in a page or feed extension (`.html`, `.htm`, `.php`, `.xml`, `.json`, `.txt`, and similar) names that file: `path = "/2024/05/01/launch.html"` writes `launch.html` instead of a directory with an `index.html`, which keeps URLs from generators that end them in `.html`. Percent escapes in explicit paths and aliases are decoded once. Use `%25` for a literal percent sign. The escaped URL is available in templates through `.Page.URL`.
 
 `template` selects a page template.
 

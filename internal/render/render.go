@@ -216,7 +216,7 @@ func renderPages(set templates.Set, cfg config.SiteConfig, theme Theme, index si
 
 func renderPage(set templates.Set, cfg config.SiteConfig, theme Theme, index site.SiteIndex, page content.Page) ([]Page, error) {
 	templateName := pageTemplateName(set, cfg, index, page)
-	canonical := route.CanonicalURL(cfg.BaseURL, page.URL)
+	canonical := route.CanonicalURL(cfg.BaseURL, page.OutputRoute())
 
 	ctx := templateContext{
 		Title:        page.Title,
@@ -238,7 +238,7 @@ func renderPage(set templates.Set, cfg config.SiteConfig, theme Theme, index sit
 	}
 
 	out := []Page{{
-		URL:          page.URL,
+		URL:          page.OutputRoute(),
 		CanonicalURL: canonical,
 		TemplateName: templateName,
 		Title:        page.Title,
@@ -251,7 +251,7 @@ func renderPage(set templates.Set, cfg config.SiteConfig, theme Theme, index sit
 		if err != nil {
 			return nil, fmt.Errorf("invalid alias %q for page %q: %w", alias, page.RelativePath, err)
 		}
-		targetURL := route.CanonicalURL(cfg.BaseURL, page.URL)
+		targetURL := route.CanonicalURL(cfg.BaseURL, page.OutputRoute())
 		out = append(out, Page{
 			URL:          aliasURL,
 			CanonicalURL: targetURL,
