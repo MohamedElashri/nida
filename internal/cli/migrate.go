@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,9 +11,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/migrate"
-	"github.com/MohamedElashri/nida/internal/output"
-	"github.com/MohamedElashri/nida/internal/render"
-	"github.com/MohamedElashri/nida/internal/site"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 )
 
 type migrateOptions struct {
@@ -88,8 +87,11 @@ func runMigrate(stdout, stderr io.Writer, opts migrateOptions) int {
 		_, _ = fmt.Fprintf(stdout, "Report: %s\n", result.ReportPath)
 		_, _ = fmt.Fprintf(stdout, "Next: nida serve %s\n", filepath.Clean(opts.dest))
 	}
-	if strings.HasPrefix(check, "failed") {
+	switch firstWord(check) {
+	case "failed":
 		_, _ = fmt.Fprintf(stderr, "%s the migrated site does not build yet: %s\n", colorsFor(stderr).warning("warning:"), strings.TrimPrefix(check, "failed: "))
+	case "incomplete":
+		_, _ = fmt.Fprintf(stderr, "%s %s\n", colorsFor(stderr).warning("warning:"), strings.TrimPrefix(check, "incomplete: "))
 	}
 	return 0
 }
@@ -102,19 +104,15 @@ func firstWord(s string) string {
 // checkMigratedSite builds a migrated site in memory the way nida check
 // does, with drafts and future pages included so every page is tried.
 func checkMigratedSite(siteRoot string) error {
-	cfg, _, err := config.Load(config.Options{SiteRoot: siteRoot})
+	cfg, path, err := config.Load(config.Options{SiteRoot: siteRoot})
 	if err != nil {
 		return err
 	}
 	cfg.Diagnostics.Enabled = true
 	cfg.Drafts, cfg.Future = true, true
-	state, err := site.Load(siteRoot, cfg)
-	if err != nil {
-		return err
+	_, err = checkSite(siteRoot, cfg, path)
+	if errors.Is(err, pipeline.ErrSassUnavailable) {
+		return fmt.Errorf("%w: %v", migrate.ErrCheckIncomplete, err)
 	}
-	pages, err := render.RenderSite(siteRoot, cfg, state)
-	if err != nil {
-		return err
-	}
-	return output.ValidateWritePlan(siteRoot, cfg, pages, buildArtifactList(cfg, state.Index))
+	return err
 }

@@ -49,6 +49,9 @@ const (
 // Sources lists the supported generators in detection order.
 var Sources = []Source{hugoSource{}, jekyllSource{}, zolaSource{}, eleventySource{}, pelicanSource{}}
 
+// ErrCheckIncomplete means validation needs an unavailable build tool.
+var ErrCheckIncomplete = errors.New("migration check incomplete")
+
 // Options configures a migration.
 type Options struct {
 	// Source is the old site's root directory.
@@ -353,10 +356,10 @@ func chooseTemplates(p *Plan, target string, src Source, check func(string) erro
 			return nil
 		}
 		checkErr := check(target)
-		if checkErr == nil {
+		if checkErr == nil || errors.Is(checkErr, ErrCheckIncomplete) {
 			p.Report.TemplateSet = "translated from " + src.Title()
 			p.Report.Templates = len(p.candidates)
-			p.Report.Check = "passed"
+			p.Report.Check = checkStatus(checkErr)
 			return nil
 		}
 		// Fall back to the starter set and keep the translations aside.
@@ -381,13 +384,20 @@ func chooseTemplates(p *Plan, target string, src Source, check func(string) erro
 	p.Report.Templates = len(starter)
 	p.Report.TemplateSet = "Nida starter templates (restyle them, or port your old layouts from `" + preservedDir + "/`)"
 	if check != nil {
-		if err := check(target); err != nil {
-			p.Report.Check = fmt.Sprintf("failed: %v", err)
-		} else {
-			p.Report.Check = "passed"
-		}
+		p.Report.Check = checkStatus(check(target))
 	}
 	return nil
+}
+
+func checkStatus(err error) string {
+	switch {
+	case err == nil:
+		return "passed"
+	case errors.Is(err, ErrCheckIncomplete):
+		return "incomplete: " + err.Error()
+	default:
+		return "failed: " + err.Error()
+	}
 }
 
 func starterTemplates() (map[string][]byte, error) {

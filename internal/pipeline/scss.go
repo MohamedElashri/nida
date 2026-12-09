@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,9 @@ import (
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/themes"
 )
+
+// ErrSassUnavailable means an enabled build step needs a compiler outside Nida.
+var ErrSassUnavailable = errors.New("SCSS compilation requires the 'sass' CLI")
 
 func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, emit func(string, string, []byte) error) error {
 	entryDir := cfg.Pipeline.SCSS.EntryDir
@@ -60,8 +64,11 @@ func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, emit func(stri
 		return nil
 	}
 	sass, err := exec.LookPath("sass")
+	if errors.Is(err, exec.ErrNotFound) {
+		return ErrSassUnavailable
+	}
 	if err != nil {
-		return fmt.Errorf("SCSS compilation requires the 'sass' CLI: %w", err)
+		return fmt.Errorf("find Sass compiler: %w", err)
 	}
 	names := make([]string, 0, len(sources))
 	for rel := range sources {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/bundled"
+	"github.com/MohamedElashri/nida/internal/migrate"
 )
 
 func TestBuildLoadsConfigFromSiteRoot(t *testing.T) {
@@ -655,6 +657,59 @@ func TestMigrateWritesBuildableSite(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "public", "blog", "hello", "index.html")); err != nil {
 		t.Errorf("expected the migrated post at its Zola URL: %v", err)
+	}
+}
+
+func TestMigrateReportsStaticOutputConflict(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	for name, contents := range map[string]string{
+		"config.toml":             "baseURL = \"https://example.com/\"\ntitle = \"Hugo site\"\n",
+		"content/guide.md":        "+++\ntitle = \"Guide\"\nurl = \"/guide/\"\n+++\nA guide.\n",
+		"static/guide/index.html": "<p>A separate static guide.</p>",
+	} {
+		file := filepath.Join(source, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 {
+		t.Fatalf("migration failed to write the converted site: %s", stderr)
+	}
+	if !strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "would overwrite") {
+		t.Fatalf("expected a static output conflict, stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestMigrationCheckNeedsSass(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(raw, []byte("\n[pipeline.scss]\nenabled = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	css := filepath.Join(dir, "static", "css")
+	if err := os.Mkdir(css, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(css, "main.scss"), []byte("body { color: red; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := checkMigratedSite(dir); !errors.Is(err, migrate.ErrCheckIncomplete) {
+		t.Fatalf("expected a deferred check without Sass, got %v", err)
 	}
 }
 
