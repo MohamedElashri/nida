@@ -31,7 +31,7 @@ The base-path wrapper maps requests for the configured prefix back to files in t
 
 On macOS, the native watcher monitors both files and directories: directory events alone do not report edits to existing files. Watches are refreshed when files or directories are replaced, including atomic saves by editors.
 
-The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
+Watching starts before the first build. Changes that happen during a build queue another rebuild. The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
 
 Changes inside the site are reported as site-relative paths. If the selected config is outside the site, Nida watches that file separately and reports its full path. Rebuild callbacks run one at a time.
 

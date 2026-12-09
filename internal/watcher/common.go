@@ -19,6 +19,7 @@ type Options struct {
 	OutputDir    string
 	ConfigPath   string
 	PollInterval time.Duration
+	OnReady      func()
 	OnChange     func([]string)
 	OnError      func(error)
 }
@@ -36,11 +37,19 @@ func Run(ctx context.Context, opts Options) error {
 		opts.PollInterval = time.Second
 	}
 
+	if onReady := opts.OnReady; onReady != nil {
+		opts.OnReady = sync.OnceFunc(onReady)
+	}
+
 	configPath, err := configOutsideWatchTree(opts)
 	if err != nil {
 		return err
 	}
 	if configPath != "" {
+		previous, err := configFileState(configPath)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithCancel(ctx)
 		var mu sync.Mutex
 		onChange := opts.OnChange
@@ -63,7 +72,7 @@ func Run(ctx context.Context, opts Options) error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchConfig(ctx, opts, configPath)
+			watchConfig(ctx, opts, configPath, previous)
 		}()
 		defer func() {
 			cancel()
@@ -112,15 +121,15 @@ func configOutsideWatchTree(opts Options) (string, error) {
 	return "", nil
 }
 
-func watchConfig(ctx context.Context, opts Options, path string) {
-	read := func() (os.FileInfo, error) {
-		info, err := os.Stat(path)
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return info, err
+func configFileState(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
 	}
-	previous, _ := read()
+	return info, err
+}
+
+func watchConfig(ctx context.Context, opts Options, path string, previous os.FileInfo) {
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -128,7 +137,7 @@ func watchConfig(ctx context.Context, opts Options, path string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			current, err := read()
+			current, err := configFileState(path)
 			if err != nil {
 				if opts.OnError != nil {
 					opts.OnError(err)
@@ -152,6 +161,10 @@ func runPollingWatcher(ctx context.Context, opts Options) error {
 	previous, err := snapshot(opts.SiteRoot, opts.OutputDir)
 	if err != nil {
 		return err
+	}
+
+	if opts.OnReady != nil {
+		opts.OnReady()
 	}
 
 	ticker := time.NewTicker(opts.PollInterval)
@@ -245,15 +258,17 @@ func resolveOutputRoot(absSiteRoot, outputDir string) (string, error) {
 
 func shouldSkipPath(path, outputDir string) bool {
 	cleanPath := filepath.Clean(path)
-	if outputDir != "" && (cleanPath == outputDir || cleanPath == outputDir+".nida-lock" || strings.HasPrefix(cleanPath, outputDir+string(filepath.Separator))) {
-		return true
+	if outputDir != "" {
+		state := safepath.PublicationStatePath(outputDir)
+		for _, generated := range []string{outputDir, state} {
+			if cleanPath == generated || strings.HasPrefix(cleanPath, generated+string(filepath.Separator)) {
+				return true
+			}
+		}
 	}
 
 	parts := strings.Split(cleanPath, string(filepath.Separator))
 	for _, part := range parts {
-		if strings.HasPrefix(part, ".nida-build-") {
-			return true
-		}
 		switch part {
 		case ".git", ".hg", ".svn":
 			return true

@@ -35,7 +35,7 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 		return err
 	}
 	defer root.Close()
-	state := publicationState(out)
+	state := safepath.PublicationStatePath(out)
 	lockPath := filepath.Join(absRoot, state, "lock")
 	if err := safepath.EnsureNoSymlinkPath(absRoot, lockPath); err != nil {
 		return err
@@ -99,7 +99,6 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	return nil
 }
 
-const publicationPrefix = ".nida-build-"
 const publicationMarker = "nida publication v1\n"
 
 func claimPublicationState(root *os.Root, state string) error {
@@ -142,7 +141,7 @@ func claimPublicationState(root *os.Root, state string) error {
 
 func reservedPublicationPath(path string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.HasPrefix(strings.ToLower(part), publicationPrefix) {
+		if strings.HasPrefix(strings.ToLower(part), safepath.PublicationStatePrefix) {
 			return true
 		}
 	}
@@ -156,7 +155,7 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 	if err != nil {
 		return "", err
 	}
-	state := publicationState(target)
+	state := safepath.PublicationStatePath(target)
 	absRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return "", err
@@ -216,10 +215,6 @@ func preparePublicationLock(root *os.Root, path string) error {
 		return fmt.Errorf("publication lock %q must be a regular file", path)
 	}
 	return nil
-}
-
-func publicationState(out string) string {
-	return filepath.Join(filepath.Dir(out), publicationPrefix+filepath.Base(out))
 }
 
 func recoverPublication(root *os.Root, out, previous string) error {

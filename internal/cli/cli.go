@@ -299,14 +299,68 @@ func runBuild(stdout, stderr io.Writer, opts commandOptions) int {
 }
 
 func runServe(stdout, stderr io.Writer, opts commandOptions) int {
-	current, err := buildSite(opts)
+	cfg, path, err := loadCommandConfig(opts)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	writeWarnings(stderr, current.cfg.Warnings)
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ready := make(chan struct{})
+	watcherDone := make(chan error, 1)
+	changes := make(chan []string, 1)
+	watcherErrors := make(chan error, 1)
+	go func(outputDir, configPath string) {
+		defer close(watcherDone)
+		watcherDone <- watcher.Run(ctx, watcher.Options{
+			SiteRoot:   opts.siteRoot,
+			OutputDir:  outputDir,
+			ConfigPath: configPath,
+			OnReady:    func() { close(ready) },
+			OnChange: func(paths []string) {
+				// One pending event is enough because a rebuild reads all inputs.
+				select {
+				case changes <- paths:
+				default:
+				}
+			},
+			OnError: func(err error) {
+				select {
+				case watcherErrors <- err:
+				default:
+				}
+			},
+		})
+	}(cfg.OutputDir, path)
+	defer func() {
+		stop()
+		<-watcherDone
+	}()
+	select {
+	case <-ready:
+	case err := <-watcherDone:
+		if err != nil {
+			return writeCommandError(stderr, fmt.Errorf("start watcher: %w", err))
+		}
+		return 0
+	case <-ctx.Done():
+		return 0
+	}
+
+	// Read config again once the watcher can observe further edits.
+	activeConfig, path, err := loadCommandConfig(opts)
+	if err != nil {
+		return writeCommandError(stderr, err)
+	}
+	if activeConfig.OutputDir != cfg.OutputDir {
+		return writeCommandError(stderr, errors.New("output_dir changed during startup; restart serve to use the new directory"))
+	}
+	current, err := publishSite(opts.siteRoot, activeConfig, path)
+	if err != nil {
+		return writeCommandError(stderr, err)
+	}
+	if ctx.Err() != nil {
+		return 0
+	}
+	writeWarnings(stderr, current.cfg.Warnings)
 
 	absSiteRoot, err := filepath.Abs(opts.siteRoot)
 	if err != nil {
@@ -328,37 +382,32 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	stderrColors := colorsFor(stderr)
 	_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d routes=%d rendered=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), current.path, current.cfg.Drafts, current.cfg.Server.Host, current.cfg.Server.Port, len(current.state.Index.RouteRegistry), len(current.pages), stdoutColors.highlight(instance.Address))
 
-	watcherDone := make(chan struct{})
-	go func() {
-		defer close(watcherDone)
-		err := watcher.Run(ctx, watcher.Options{
-			SiteRoot:   opts.siteRoot,
-			OutputDir:  current.cfg.OutputDir,
-			ConfigPath: current.path,
-			OnChange: func(paths []string) {
-				_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
-				next, buildErr := rebuildSite(opts, current)
-				if buildErr != nil {
-					_, _ = fmt.Fprintf(stderr, "%s rebuild failed: %v\n", stderrColors.error("error:"), buildErr)
-					return
-				}
-				writeWarnings(stderr, next.cfg.Warnings)
-				current = next
-				instance.Reload()
-				_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(current.state.Index.AllPages), len(current.state.Index.RouteRegistry), len(current.pages))
-			},
-			OnError: func(err error) {
-				_, _ = fmt.Fprintf(stderr, "%s watcher snapshot failed: %v\n", stderrColors.error("error:"), err)
-			},
-		})
-		if err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(stderr, "%s watcher failed: %v\n", stderrColors.error("error:"), err)
+	for ctx.Err() == nil {
+		select {
+		case paths := <-changes:
+			if ctx.Err() != nil {
+				break
+			}
+			_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
+			next, err := rebuildSite(opts, current)
+			if err != nil {
+				_, _ = fmt.Fprintf(stderr, "%s rebuild failed: %v\n", stderrColors.error("error:"), err)
+				continue
+			}
+			writeWarnings(stderr, next.cfg.Warnings)
+			current = next
+			instance.Reload()
+			_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(current.state.Index.AllPages), len(current.state.Index.RouteRegistry), len(current.pages))
+		case err := <-watcherErrors:
+			_, _ = fmt.Fprintf(stderr, "%s watcher snapshot failed: %v\n", stderrColors.error("error:"), err)
+		case err := <-watcherDone:
+			if err != nil {
+				return writeCommandError(stderr, fmt.Errorf("watcher failed: %w", err))
+			}
 			stop()
+		case <-ctx.Done():
 		}
-	}()
-
-	<-ctx.Done()
-	<-watcherDone
+	}
 	_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "shutting down")
 	return 0
 }
