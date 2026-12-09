@@ -76,11 +76,11 @@ Rendering takes a `markdown.Env`:
 
 ## Shortcodes
 
-Before Goldmark sees the source, `processShortcodes` replaces each shortcode with a placeholder such as `@@NIDA_SHORTCODE_HTML_0@@`, and `restoreShortcodeHTML` swaps the rendered HTML back in afterwards. That way shortcode output is never escaped or wrapped by Markdown, even with raw HTML disabled.
+Before Goldmark sees the source, `processShortcodes` records each shortcode's rendered HTML and inserts a marker at a known source offset. The shortcode parsers recognize markers at their recorded offsets and turn them into inline or block nodes. The renderer emits the stored HTML only for those nodes. A marker consumed by Markdown syntax such as a link destination is reported as an error.
 
 - `codeRanges` marks fenced code blocks and inline code first, so shortcode syntax inside code is left alone.
 - `{{< name >}}` tags are parsed with named and positional arguments. A tag with a matching `{{< /name >}}` is paired; nested tags of the same name are counted.
-- A shortcode alone on its lines becomes a block placeholder; otherwise it stays inline.
+- The parser treats a shortcode on its own lines as a block. Other shortcodes in Markdown text render inline.
 - Paired bodies are rendered recursively for `.InnerHTML`.
 - `{% details(...) %}` blocks and `{{< rawhtml >}}` markers keep their Zola-compatible behavior.
 - Heading IDs and TOC titles ignore placeholders, so `## Title {{< since "1.0" >}}` still gets the ID `title`.
