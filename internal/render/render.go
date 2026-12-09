@@ -247,7 +247,7 @@ func renderPage(set templates.Set, cfg config.SiteConfig, theme Theme, index sit
 
 	// Generate alias redirect pages
 	for _, alias := range page.Aliases {
-		aliasURL, err := route.Page("alias", alias)
+		aliasURL, err := route.ExplicitPage("alias", alias)
 		if err != nil {
 			return nil, fmt.Errorf("invalid alias %q for page %q: %w", alias, page.RelativePath, err)
 		}

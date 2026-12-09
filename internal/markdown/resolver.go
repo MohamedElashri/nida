@@ -19,12 +19,12 @@ func resolveInternalPath(path string, lookup PathLookup) string {
 	relative, suffix := route.SplitSuffix(strings.TrimPrefix(path, "@/"))
 
 	if url, ok := lookup[relative]; ok {
-		return url + suffix
+		return route.EscapePath(url) + suffix
 	}
 
 	withoutExt := strings.TrimSuffix(relative, ".md")
 	if url, ok := lookup[withoutExt]; ok {
-		return url + suffix
+		return route.EscapePath(url) + suffix
 	}
 
 	return path

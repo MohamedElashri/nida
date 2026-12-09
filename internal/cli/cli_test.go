@@ -560,6 +560,7 @@ notes = "/{year}/{month}/{slug}.html"
 		"content/_index.md":             "+++\ntitle = \"Home\"\n+++\n",
 		"content/posts/_index.md":       "+++\ntitle = \"Posts\"\n+++\n",
 		"content/posts/exact.md":        "+++\ntitle = \"Exact\"\npath = \"/legacy/exact.html\"\n+++\nbody\n",
+		"content/posts/encoded.md":      "+++\ntitle = \"Encoded\"\npath = \"/legacy/guide%20notes.html\"\naliases = [\"/old/guide%20notes/\"]\n+++\n[Encoded](@/posts/encoded.md)\n",
 		"content/posts/folder.md":       "+++\ntitle = \"Folder\"\npath = \"elsewhere/folder\"\naliases = [\"/old/folder.html\", \"/old/folder/\"]\n+++\nbody\n",
 		"content/posts/bundle/index.md": "+++\ntitle = \"Bundle\"\npath = \"/2024/01/02/bundle.html\"\n+++\n![pic](pic.txt)\n",
 		"content/posts/bundle/pic.txt":  "resource",
@@ -589,6 +590,8 @@ notes = "/{year}/{month}/{slug}.html"
 
 	public := filepath.Join(root, "public")
 	for path, want := range map[string]string{
+		"legacy/guide notes.html":     "post /legacy/guide notes.html",
+		"old/guide notes/index.html":  "https://example.com/legacy/guide%20notes.html",
 		"legacy/exact.html":           "post /legacy/exact.html",
 		"elsewhere/folder/index.html": "post /elsewhere/folder/",
 		"2024/01/02/bundle.html":      "post /2024/01/02/bundle.html",

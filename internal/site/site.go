@@ -247,7 +247,7 @@ func published(page content.Page, cfg config.SiteConfig, now time.Time) bool {
 
 func routePage(page content.Page, cfg config.SiteConfig) (string, error) {
 	if page.Path != "" {
-		route, err := routes.Page("path", page.Path)
+		route, err := routes.ExplicitPage("path", page.Path)
 		if err != nil {
 			return "", fmt.Errorf("invalid path for %q: %w", page.RelativePath, err)
 		}
