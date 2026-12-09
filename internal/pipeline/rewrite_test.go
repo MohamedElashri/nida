@@ -129,3 +129,12 @@ func TestRewriteHTMLIgnoresTemplateBaseAndRewritesSameOriginAbsoluteURLs(t *test
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
 	}
 }
+
+func TestRewriteHTMLFallsBackFromNonWebDocumentBase(t *testing.T) {
+	manifest := Manifest{"style.css": "style.local.css"}
+	source := "<base href=\"mailto:editor@example.com\"><link href=\"style.css\">"
+	want := "<base href=\"mailto:editor@example.com\"><link href=\"style.local.css\">"
+	if got := rewriteHTML(source, manifest, "https://example.com/", "index.html"); got != want {
+		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
+	}
+}
