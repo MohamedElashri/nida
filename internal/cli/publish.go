@@ -34,17 +34,14 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 			return err
 		}
 	}
-	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit); err != nil {
-		return err
-	}
-	return result.images.Emit(plan.Emit)
+	return assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit)
 }
 
 func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (buildResult, error) {
 	var result buildResult
 	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
 		var err error
-		result, err = renderBuildState(siteRoot, cfg, configPath)
+		result, err = renderBuildState(siteRoot, cfg, configPath, plan.Emit)
 		if err != nil {
 			return err
 		}
@@ -57,6 +54,5 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (bui
 	if err != nil {
 		return buildResult{}, err
 	}
-	result.images = nil
 	return result, nil
 }

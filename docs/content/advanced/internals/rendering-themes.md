@@ -38,7 +38,7 @@ Shared templates are parsed into every renderable template, so common definition
 
 `funcMapWith` in `internal/templates` builds the function map once per template load, and `FuncMap` exposes the same map, including translations, to `internal/shortcodes`. The [template function reference](@/guide/templates.md#template-functions) lists every function.
 
-`resizeImage` collects derivatives from page and shortcode templates in a shared per-build collection. The publisher writes them through the output plan.
+`resizeImage` sends each distinct derivative from page and shortcode templates to the shared output plan as it is rendered. The build retains the URL for repeat requests.
 
 ## Rendering Order
 

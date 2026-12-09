@@ -21,11 +21,11 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	writeWarnings(stderr, cfg.Warnings)
 	cfg.Diagnostics.Enabled = true
 
-	result, err := renderBuildState(opts.siteRoot, cfg, path)
+	plan, err := output.CheckPlan(opts.siteRoot, cfg, path)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	plan, err := output.CheckPlan(opts.siteRoot, cfg, path)
+	result, err := renderBuildState(opts.siteRoot, cfg, path, plan.Emit)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}

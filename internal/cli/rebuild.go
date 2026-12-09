@@ -10,6 +10,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/feeds"
 	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
 	"github.com/MohamedElashri/nida/internal/route"
@@ -31,8 +32,8 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 	return publishSite(opts.siteRoot, cfg, path)
 }
 
-func renderBuildState(siteRoot string, cfg config.SiteConfig, path string) (buildResult, error) {
-	images := new(templates.ImageOutputs)
+func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile) (buildResult, error) {
+	images := templates.NewImageOutputs(emit)
 	state, err := site.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return buildResult{}, err
@@ -41,7 +42,7 @@ func renderBuildState(siteRoot string, cfg config.SiteConfig, path string) (buil
 	if err != nil {
 		return buildResult{}, err
 	}
-	return buildResult{cfg: cfg, path: path, state: state, pages: pages, images: images}, nil
+	return buildResult{cfg: cfg, path: path, state: state, pages: pages}, nil
 }
 
 // buildArtifactList is the migration preflight inventory. The migration
