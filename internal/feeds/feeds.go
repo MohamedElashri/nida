@@ -252,7 +252,7 @@ func renderAtom(cfg config.SiteConfig, feed spec) (*Output, error) {
 	}
 
 	for _, item := range items {
-		link := route.CanonicalURL(cfg.BaseURL, item.URL)
+		link := route.CanonicalURL(cfg.BaseURL, item.OutputRoute())
 
 		doc.Entries = append(doc.Entries, atomEntry{
 			Title:      oneLine(item.Title),
@@ -265,7 +265,7 @@ func renderAtom(cfg config.SiteConfig, feed spec) (*Output, error) {
 			Summary:    itemSummary(item),
 			Content: &atomContent{
 				Type:  "html",
-				Value: absolutizeHTML(item.BodyHTML, cfg.BaseURL, item.URL),
+				Value: absolutizeHTML(item.BodyHTML, cfg.BaseURL, item.OutputRoute()),
 			},
 		})
 	}
@@ -353,13 +353,13 @@ func renderRSS(cfg config.SiteConfig, feed spec) (*Output, error) {
 	}
 
 	for _, item := range feed.Items {
-		link := route.CanonicalURL(cfg.BaseURL, item.URL)
+		link := route.CanonicalURL(cfg.BaseURL, item.OutputRoute())
 		entry := rssItem{
 			Title:       oneLine(item.Title),
 			Link:        link,
 			GUID:        rssGUID{IsPermaLink: "true", Value: link},
 			Description: itemSummary(item),
-			Content:     &rssCDATA{Value: absolutizeHTML(item.BodyHTML, cfg.BaseURL, item.URL)},
+			Content:     &rssCDATA{Value: absolutizeHTML(item.BodyHTML, cfg.BaseURL, item.OutputRoute())},
 		}
 		if !item.Date.IsZero() {
 			entry.PubDate = item.Date.UTC().Format(time.RFC1123Z)

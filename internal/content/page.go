@@ -18,7 +18,9 @@ type Page struct {
 	Title          string
 	Slug           string
 	// Path is the exact URL from front matter, if any.
-	Path        string
+	Path string
+	// Route is the decoded output path. URL is the escaped public URL path.
+	Route       string
 	URL         string
 	Description string
 	Date        time.Time
@@ -35,6 +37,15 @@ type Page struct {
 	PrevTitle   string
 	NextURL     string
 	NextTitle   string
+}
+
+// OutputRoute returns the decoded output path. Pages constructed without
+// a routing pass already carry their output path in URL.
+func (p Page) OutputRoute() string {
+	if p.Route != "" {
+		return p.Route
+	}
+	return p.URL
 }
 
 type Section struct {

@@ -81,7 +81,7 @@ func lastModified(state site.State) map[string]string {
 			changed = item.Updated
 		}
 		if !changed.IsZero() {
-			out[item.URL] = changed.UTC().Format("2006-01-02")
+			out[item.OutputRoute()] = changed.UTC().Format("2006-01-02")
 		}
 	}
 	return out
