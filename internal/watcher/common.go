@@ -27,6 +27,7 @@ type Options struct {
 type fileState struct {
 	size    int64
 	modTime time.Time
+	info    os.FileInfo
 }
 
 func Run(ctx context.Context, opts Options) error {
@@ -41,11 +42,14 @@ func Run(ctx context.Context, opts Options) error {
 		opts.OnReady = sync.OnceFunc(onReady)
 	}
 
-	configPath, err := configOutsideWatchTree(opts)
-	if err != nil {
-		return err
-	}
-	if configPath != "" {
+	if configPath := opts.ConfigPath; configPath != "" {
+		siteRoot, err := filepath.Abs(opts.SiteRoot)
+		if err != nil {
+			return err
+		}
+		if !filepath.IsAbs(configPath) {
+			configPath = filepath.Join(siteRoot, configPath)
+		}
 		previous, err := configFileState(configPath)
 		if err != nil {
 			return err
@@ -72,7 +76,7 @@ func Run(ctx context.Context, opts Options) error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchConfig(ctx, opts, configPath, previous)
+			watchConfig(ctx, opts, siteRoot, configPath, previous)
 		}()
 		defer func() {
 			cancel()
@@ -91,34 +95,19 @@ func runSiteWatcher(ctx context.Context, opts Options) error {
 	return runPollingWatcher(ctx, opts)
 }
 
-// Out-of-tree configs need their own watch. Keep the native watcher for the
-// site and poll the selected file, which can be replaced by an atomic save.
-func configOutsideWatchTree(opts Options) (string, error) {
-	if opts.ConfigPath == "" {
-		return "", nil
+// A selected config can move from an in-tree path to an external one
+// when a symlink is retargeted while serving.
+func configNeedsSeparateWatch(siteRoot, configPath string) bool {
+	outside := func(root, path string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err != nil || safepath.Escapes(rel) || shouldSkipPath(path, "")
 	}
-	siteRoot, err := filepath.Abs(opts.SiteRoot)
-	if err != nil {
-		return "", err
+	if outside(siteRoot, configPath) {
+		return true
 	}
-	configPath := opts.ConfigPath
-	if !filepath.IsAbs(configPath) {
-		configPath = filepath.Join(siteRoot, configPath)
-	}
-	rel, err := filepath.Rel(siteRoot, configPath)
-	if err != nil || safepath.Escapes(rel) || shouldSkipPath(configPath, "") {
-		return configPath, nil
-	}
-	// A symlink under the site may refer to a config outside it.
 	realSite, siteErr := filepath.EvalSymlinks(siteRoot)
 	realConfig, configErr := filepath.EvalSymlinks(configPath)
-	if siteErr == nil && configErr == nil {
-		rel, err := filepath.Rel(realSite, realConfig)
-		if err != nil || safepath.Escapes(rel) || shouldSkipPath(realConfig, "") {
-			return configPath, nil
-		}
-	}
-	return "", nil
+	return siteErr == nil && configErr == nil && outside(realSite, realConfig)
 }
 
 func configFileState(path string) (os.FileInfo, error) {
@@ -129,7 +118,8 @@ func configFileState(path string) (os.FileInfo, error) {
 	return info, err
 }
 
-func watchConfig(ctx context.Context, opts Options, path string, previous os.FileInfo) {
+func watchConfig(ctx context.Context, opts Options, siteRoot, path string, previous os.FileInfo) {
+	separate := configNeedsSeparateWatch(siteRoot, path)
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -149,7 +139,10 @@ func watchConfig(ctx context.Context, opts Options, path string, previous os.Fil
 				previous.ModTime().Equal(current.ModTime()) && previous.Size() == current.Size() {
 				continue
 			}
-			if previous != nil || current != nil {
+			if current != nil {
+				separate = configNeedsSeparateWatch(siteRoot, path)
+			}
+			if separate && (previous != nil || current != nil) {
 				opts.OnChange([]string{path})
 			}
 			previous = current
@@ -231,6 +224,7 @@ func snapshot(siteRoot, outputDir string) (map[string]fileState, error) {
 		files[filepath.ToSlash(rel)] = fileState{
 			size:    info.Size(),
 			modTime: info.ModTime().UTC(),
+			info:    info,
 		}
 		return nil
 	})
@@ -283,7 +277,8 @@ func diff(previous, current map[string]fileState) []string {
 
 	for path, state := range current {
 		prev, ok := previous[path]
-		if !ok || prev != state {
+		if !ok || prev.size != state.size || !prev.modTime.Equal(state.modTime) ||
+			(prev.info != nil && state.info != nil && !os.SameFile(prev.info, state.info)) {
 			changed = append(changed, path)
 		}
 	}
