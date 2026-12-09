@@ -76,7 +76,11 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	if err != nil {
 		return err
 	}
-	buildErr := generate(NewPlan(stage), next)
+	plan := NewPlan(stage)
+	buildErr := plan.addPublicationMarker()
+	if buildErr == nil {
+		buildErr = generate(plan, next)
+	}
 	closeErr := stage.Close()
 	if err := errors.Join(buildErr, closeErr); err != nil {
 		return err
