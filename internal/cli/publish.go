@@ -26,10 +26,8 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 			return err
 		}
 	}
-	for _, page := range result.pages {
-		if err := plan.Page(page); err != nil {
-			return err
-		}
+	if err := plan.Pages(opts.Context, result.pages); err != nil {
+		return err
 	}
 	if images := result.cfg.Pipeline.Images; images.Enabled && images.ReferencedOnly {
 		paths, err := referencedImages(opts.Context, result)

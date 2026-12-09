@@ -1,6 +1,7 @@
 package output
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,5 +281,26 @@ func TestPlanRejectsCaseAliasedFilesAndDirectories(t *testing.T) {
 		if err := plan.Emit(test[1], "second", strings.NewReader("b")); err == nil {
 			t.Errorf("accepted case-aliased output paths %q and %q", test[0], test[1])
 		}
+	}
+}
+
+func TestPlanChecksPageConflictsBeforeParallelStaging(t *testing.T) {
+	dir := t.TempDir()
+	stage, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.Close()
+	plan := NewPlan(stage)
+	err = plan.Pages(context.Background(), []render.Page{
+		{URL: "/first/", Content: "first"},
+		{URL: "/First/", Content: "conflict"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "would overwrite") {
+		t.Fatalf("expected a portable path conflict: %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("invalid pages were staged: %v, %v", files, err)
 	}
 }
