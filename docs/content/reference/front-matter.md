@@ -36,7 +36,7 @@ tags = ["docs"]
 
 `updated` sets the update date.
 
-`draft` excludes the page unless drafts are enabled.
+`draft` excludes the page unless drafts are enabled. Shortcodes in excluded pages are skipped, so they cannot publish image derivatives.
 
 `weight` provides a manual ordering value.
 

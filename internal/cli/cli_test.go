@@ -857,6 +857,32 @@ func TestBuildPreservesBundleHTMLWithLocalAssets(t *testing.T) {
 	}
 }
 
+func TestBuildSkipsMarkdownForUnpublishedPages(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, frontMatter := range map[string]string{
+		"draft":     "draft = true",
+		"scheduled": `date = "9999-01-01"`,
+	} {
+		source := "+++\ntitle = \"Unpublished\"\n" + frontMatter + "\n+++\n{{< unknown />}}\n"
+		if err := os.WriteFile(filepath.Join(dir, "content", "posts", name+".md"), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for _, flag := range []string{"--drafts", "--future"} {
+		stderr.Reset()
+		if code := run(stdout, stderr, []string{"build", dir, flag}); code == 0 || !strings.Contains(stderr.String(), "unknown shortcode") {
+			t.Fatalf("%s should render the selected content: exit %d, %s", flag, code, stderr)
+		}
+	}
+}
+
 func TestTemplateImagesArePublishedWithoutChangingSources(t *testing.T) {
 	dir := t.TempDir()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
