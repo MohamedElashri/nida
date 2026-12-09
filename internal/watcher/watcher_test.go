@@ -274,3 +274,98 @@ func TestRunReportsSourceEditAfterReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSnapshotDiffDetectsReplacementWithSameMetadata(t *testing.T) {
+	siteRoot := t.TempDir()
+	path := filepath.Join(siteRoot, "post.md")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshot(siteRoot, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modTime := before["post.md"].modTime
+	replacement := filepath.Join(siteRoot, "replacement")
+	if err := os.WriteFile(replacement, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := snapshot(siteRoot, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes := diff(before, after); len(changes) != 1 || changes[0] != "post.md" {
+		t.Fatalf("atomic replacement was missed: %v", changes)
+	}
+}
+
+func TestRunTracksConfigAfterSymlinkRetarget(t *testing.T) {
+	siteRoot := t.TempDir()
+	inTree := filepath.Join(siteRoot, "initial.toml")
+	external := filepath.Join(t.TempDir(), "preview.toml")
+	for _, path := range []string{inTree, external} {
+		if err := os.WriteFile(path, []byte("title = 'before'"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(siteRoot, "config.toml")
+	if err := os.Symlink(inTree, configPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	events := make(chan []string, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			SiteRoot: siteRoot, ConfigPath: configPath, OutputDir: "public",
+			PollInterval: 20 * time.Millisecond,
+			OnReady:      func() { close(ready) },
+			OnChange:     func(paths []string) { events <- paths },
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("watcher exited before readiness: %v", err)
+	case <-ctx.Done():
+		t.Fatal("watcher did not become ready")
+	}
+	next := filepath.Join(siteRoot, "config.new")
+	if err := os.Symlink(external, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, configPath); err != nil {
+		t.Fatal(err)
+	}
+
+	waitForConfigEvent := func() {
+		t.Helper()
+		for {
+			select {
+			case paths := <-events:
+				if len(paths) == 1 && paths[0] == configPath {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatal("external config event was not reported")
+			}
+		}
+	}
+	waitForConfigEvent()
+	if err := os.WriteFile(external, []byte("title = 'edited outside the site'"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitForConfigEvent()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
