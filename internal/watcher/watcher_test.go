@@ -1,6 +1,7 @@
 package watcher
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +135,8 @@ func TestShouldSkipPathSkipsVCSDirectoriesRecursively(t *testing.T) {
 	}{
 		{name: "output root", path: output, want: true},
 		{name: "output child", path: filepath.Join(output, "index.html"), want: true},
+		{name: "publication state", path: filepath.Join(root, ".nida-build-public", "next", "index.html"), want: true},
+		{name: "ordinary source with similar name", path: filepath.Join(root, "content", ".nida-build-not-output", "post.md"), want: false},
 		{name: "git root", path: filepath.Join(root, ".git"), want: true},
 		{name: "git nested", path: filepath.Join(root, ".git", "objects", "ab"), want: true},
 		{name: "regular dotfile", path: filepath.Join(root, ".gitignore"), want: false},
@@ -179,5 +182,190 @@ func TestSnapshotSkipsGitDirectoryButKeepsDotfiles(t *testing.T) {
 	}
 	if _, ok := got["content/post.md"]; !ok {
 		t.Fatalf("expected content file in snapshot, got %+v", got)
+	}
+}
+
+func TestRunReportsAtomicSavesToExternalConfig(t *testing.T) {
+	siteRoot := t.TempDir()
+	configPath := filepath.Join(t.TempDir(), "preview.toml")
+	if err := os.WriteFile(configPath, []byte("title = 'before'"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	events := make(chan []string, 8)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			SiteRoot:     siteRoot,
+			OutputDir:    "public",
+			ConfigPath:   configPath,
+			PollInterval: 20 * time.Millisecond,
+			OnChange:     func(paths []string) { events <- paths },
+		})
+	}()
+	ticker := time.NewTicker(60 * time.Millisecond)
+	defer ticker.Stop()
+	// Retry an atomic save if the scheduler let the first save precede
+	// watcher initialization.
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("external config change was not reported")
+		case err := <-done:
+			t.Fatalf("watcher exited before seeing the config change: %v", err)
+		case paths := <-events:
+			if len(paths) != 1 || paths[0] != configPath {
+				t.Fatalf("unexpected paths: %v", paths)
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			return
+		case <-ticker.C:
+			tmp := configPath + ".tmp"
+			if err := os.WriteFile(tmp, []byte("title = 'after'"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(tmp, configPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestRunReportsSourceEditAfterReadiness(t *testing.T) {
+	siteRoot := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	events := make(chan []string, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			SiteRoot:     siteRoot,
+			OutputDir:    "public",
+			PollInterval: 20 * time.Millisecond,
+			OnReady:      func() { close(ready) },
+			OnChange:     func(paths []string) { events <- paths },
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("watcher exited before readiness: %v", err)
+	case <-ctx.Done():
+		t.Fatal("watcher did not become ready")
+	}
+	if err := os.WriteFile(filepath.Join(siteRoot, "changed.md"), []byte("new contents"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case paths := <-events:
+		if len(paths) != 1 || paths[0] != "changed.md" {
+			t.Fatalf("unexpected paths: %v", paths)
+		}
+	case <-ctx.Done():
+		t.Fatal("source edit was lost")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSnapshotDiffDetectsReplacementWithSameMetadata(t *testing.T) {
+	siteRoot := t.TempDir()
+	path := filepath.Join(siteRoot, "post.md")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshot(siteRoot, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modTime := before["post.md"].modTime
+	replacement := filepath.Join(siteRoot, "replacement")
+	if err := os.WriteFile(replacement, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := snapshot(siteRoot, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes := diff(before, after); len(changes) != 1 || changes[0] != "post.md" {
+		t.Fatalf("atomic replacement was missed: %v", changes)
+	}
+}
+
+func TestRunTracksConfigAfterSymlinkRetarget(t *testing.T) {
+	siteRoot := t.TempDir()
+	inTree := filepath.Join(siteRoot, "initial.toml")
+	external := filepath.Join(t.TempDir(), "preview.toml")
+	for _, path := range []string{inTree, external} {
+		if err := os.WriteFile(path, []byte("title = 'before'"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(siteRoot, "config.toml")
+	if err := os.Symlink(inTree, configPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	events := make(chan []string, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			SiteRoot: siteRoot, ConfigPath: configPath, OutputDir: "public",
+			PollInterval: 20 * time.Millisecond,
+			OnReady:      func() { close(ready) },
+			OnChange:     func(paths []string) { events <- paths },
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("watcher exited before readiness: %v", err)
+	case <-ctx.Done():
+		t.Fatal("watcher did not become ready")
+	}
+	next := filepath.Join(siteRoot, "config.new")
+	if err := os.Symlink(external, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, configPath); err != nil {
+		t.Fatal(err)
+	}
+
+	waitForConfigEvent := func() {
+		t.Helper()
+		for {
+			select {
+			case paths := <-events:
+				if len(paths) == 1 && paths[0] == configPath {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatal("external config event was not reported")
+			}
+		}
+	}
+	waitForConfigEvent()
+	if err := os.WriteFile(external, []byte("title = 'edited outside the site'"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitForConfigEvent()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

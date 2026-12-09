@@ -26,7 +26,7 @@ The full build flow is:
 
 Markdown rendering, page rendering, and page writes run in parallel.
 
-Serve mode starts with the same build, then watches the site tree and chooses between asset sync, incremental content rebuilds, and full rebuilds.
+Serve mode uses the same build and publish pipeline each time the site tree changes.
 
 ## Working Rules
 

@@ -65,6 +65,9 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 		return err
 	}
 
+	if opts.OnReady != nil {
+		opts.OnReady()
+	}
 	_ = syscall.SetNonblock(fd, true)
 	events := make(chan string, 128)
 	errorsCh := make(chan error, 1)
@@ -87,7 +90,7 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 			return true
 		}
 		rel = filepath.ToSlash(rel)
-		if rel == "." || strings.HasPrefix(rel, "../") {
+		if rel == "." || strings.HasPrefix(rel, "../") || shouldSkipPath(fullPath, outputRoot) {
 			return true
 		}
 		select {

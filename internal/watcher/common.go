@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MohamedElashri/nida/internal/safepath"
@@ -16,7 +17,9 @@ import (
 type Options struct {
 	SiteRoot     string
 	OutputDir    string
+	ConfigPath   string
 	PollInterval time.Duration
+	OnReady      func()
 	OnChange     func([]string)
 	OnError      func(error)
 }
@@ -24,6 +27,7 @@ type Options struct {
 type fileState struct {
 	size    int64
 	modTime time.Time
+	info    os.FileInfo
 }
 
 func Run(ctx context.Context, opts Options) error {
@@ -34,6 +38,56 @@ func Run(ctx context.Context, opts Options) error {
 		opts.PollInterval = time.Second
 	}
 
+	if onReady := opts.OnReady; onReady != nil {
+		opts.OnReady = sync.OnceFunc(onReady)
+	}
+
+	if configPath := opts.ConfigPath; configPath != "" {
+		siteRoot, err := filepath.Abs(opts.SiteRoot)
+		if err != nil {
+			return err
+		}
+		if !filepath.IsAbs(configPath) {
+			configPath = filepath.Join(siteRoot, configPath)
+		}
+		previous, err := configFileState(configPath)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		var mu sync.Mutex
+		onChange := opts.OnChange
+		opts.OnChange = func(paths []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if ctx.Err() == nil {
+				onChange(paths)
+			}
+		}
+		if onError := opts.OnError; onError != nil {
+			opts.OnError = func(err error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if ctx.Err() == nil {
+					onError(err)
+				}
+			}
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchConfig(ctx, opts, siteRoot, configPath, previous)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		return runSiteWatcher(ctx, opts)
+	}
+	return runSiteWatcher(ctx, opts)
+}
+
+func runSiteWatcher(ctx context.Context, opts Options) error {
 	if err := runEventWatcher(ctx, opts); err == nil {
 		return nil
 	}
@@ -41,10 +95,69 @@ func Run(ctx context.Context, opts Options) error {
 	return runPollingWatcher(ctx, opts)
 }
 
+// A selected config can move from an in-tree path to an external one
+// when a symlink is retargeted while serving.
+func configNeedsSeparateWatch(siteRoot, configPath string) bool {
+	outside := func(root, path string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err != nil || safepath.Escapes(rel) || shouldSkipPath(path, "")
+	}
+	if outside(siteRoot, configPath) {
+		return true
+	}
+	realSite, siteErr := filepath.EvalSymlinks(siteRoot)
+	realConfig, configErr := filepath.EvalSymlinks(configPath)
+	return siteErr == nil && configErr == nil && outside(realSite, realConfig)
+}
+
+func configFileState(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return info, err
+}
+
+func watchConfig(ctx context.Context, opts Options, siteRoot, path string, previous os.FileInfo) {
+	separate := configNeedsSeparateWatch(siteRoot, path)
+	ticker := time.NewTicker(opts.PollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			current, err := configFileState(path)
+			if err != nil {
+				if opts.OnError != nil {
+					opts.OnError(err)
+				}
+				continue
+			}
+			if previous != nil && current != nil &&
+				os.SameFile(previous, current) &&
+				previous.ModTime().Equal(current.ModTime()) && previous.Size() == current.Size() {
+				continue
+			}
+			if current != nil {
+				separate = configNeedsSeparateWatch(siteRoot, path)
+			}
+			if separate && (previous != nil || current != nil) {
+				opts.OnChange([]string{path})
+			}
+			previous = current
+		}
+	}
+}
+
 func runPollingWatcher(ctx context.Context, opts Options) error {
 	previous, err := snapshot(opts.SiteRoot, opts.OutputDir)
 	if err != nil {
 		return err
+	}
+
+	if opts.OnReady != nil {
+		opts.OnReady()
 	}
 
 	ticker := time.NewTicker(opts.PollInterval)
@@ -111,6 +224,7 @@ func snapshot(siteRoot, outputDir string) (map[string]fileState, error) {
 		files[filepath.ToSlash(rel)] = fileState{
 			size:    info.Size(),
 			modTime: info.ModTime().UTC(),
+			info:    info,
 		}
 		return nil
 	})
@@ -138,8 +252,13 @@ func resolveOutputRoot(absSiteRoot, outputDir string) (string, error) {
 
 func shouldSkipPath(path, outputDir string) bool {
 	cleanPath := filepath.Clean(path)
-	if outputDir != "" && (cleanPath == outputDir || strings.HasPrefix(cleanPath, outputDir+string(filepath.Separator))) {
-		return true
+	if outputDir != "" {
+		state := safepath.PublicationStatePath(outputDir)
+		for _, generated := range []string{outputDir, state} {
+			if cleanPath == generated || strings.HasPrefix(cleanPath, generated+string(filepath.Separator)) {
+				return true
+			}
+		}
 	}
 
 	parts := strings.Split(cleanPath, string(filepath.Separator))
@@ -158,7 +277,8 @@ func diff(previous, current map[string]fileState) []string {
 
 	for path, state := range current {
 		prev, ok := previous[path]
-		if !ok || prev != state {
+		if !ok || prev.size != state.size || !prev.modTime.Equal(state.modTime) ||
+			(prev.info != nil && state.info != nil && !os.SameFile(prev.info, state.info)) {
 			changed = append(changed, path)
 		}
 	}

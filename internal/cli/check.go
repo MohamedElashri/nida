@@ -8,8 +8,6 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/linkcheck"
 	"github.com/MohamedElashri/nida/internal/output"
-	"github.com/MohamedElashri/nida/internal/render"
-	"github.com/MohamedElashri/nida/internal/site"
 )
 
 // runCheck runs the build up to the write plan, with diagnostics on, and
@@ -23,11 +21,7 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	writeWarnings(stderr, cfg.Warnings)
 	cfg.Diagnostics.Enabled = true
 
-	state, err := site.Load(opts.siteRoot, cfg)
-	if err != nil {
-		return writeCommandError(stderr, err)
-	}
-	pages, err := render.RenderSite(opts.siteRoot, cfg, state)
+	result, err := renderBuildState(opts.siteRoot, cfg, path)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
@@ -35,9 +29,10 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	if err := emitSite(opts.siteRoot, buildResult{cfg: cfg, state: state, pages: pages}, plan, nil); err != nil {
+	if err := emitSite(opts.siteRoot, result, plan, nil); err != nil {
 		return writeCommandError(stderr, err)
 	}
+	state, pages := result.state, result.pages
 
 	colors := colorsFor(stdout)
 	external := ""

@@ -31,26 +31,14 @@ The base-path wrapper maps requests for the configured prefix back to files in t
 
 On macOS, the native watcher monitors both files and directories: directory events alone do not report edits to existing files. Watches are refreshed when files or directories are replaced, including atomic saves by editors.
 
-The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
+Watching starts before the first build. Changes that happen during a build queue another rebuild. The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
 
-Changed paths are passed back to `internal/cli` as site-relative paths.
+Changes inside the site are reported as site-relative paths. If the selected config is outside the site, Nida watches that file separately and reports its full path. Rebuild callbacks run one at a time.
 
-## Rebuild Modes
+## Rebuilds
 
-Static-only changes use `assets-only` when the asset pipeline is disabled. Other changes, including Markdown edits, reload the full site. A content edit can change the routes and links used by pages that were never edited.
+Every source change runs the same render and publish pipeline as `nida build`. Replacing the complete output tree removes deleted routes, old fingerprints, obsolete image variants, and files from themes that are no longer active. The watcher skips the output tree and the temporary paths used to publish it.
 
-Asset-only rebuilds sync changed static files. Full rebuilds rediscover content, regenerate sections and route lookups, and rerender the site. Serve retains pending file changes until a rebuild succeeds so a later edit can recover a failed batch.
+If generation fails, the server keeps serving the last successful build. The next source event reads the whole source tree again. A successful publication sends a livereload event.
 
-## Output Updates
-
-After a full rebuild, `writeIncrementalOutputs`:
-
-1. writes changed rendered pages
-2. removes stale rendered routes
-3. removes generated artifacts that are no longer produced, such as a feed for a section that turned off `generate_feeds`
-4. reruns the optional asset pipeline
-5. rewrites feeds, sitemap, robots, and search
-6. syncs changed static assets
-7. recopies page bundle resources
-
-After a successful rebuild, the server sends a livereload event.
+Restart serve to change the output directory, the base URL path, or server settings.

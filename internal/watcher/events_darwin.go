@@ -140,6 +140,10 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 		return err
 	}
 
+	if opts.OnReady != nil {
+		opts.OnReady()
+	}
+
 	events := make([]syscall.Kevent_t, 64)
 	timeout := syscall.NsecToTimespec((250 * time.Millisecond).Nanoseconds())
 	pending := false

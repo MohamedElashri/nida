@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func TestPublishRefusesExistingRegularFile(t *testing.T) {
@@ -35,7 +36,7 @@ func TestPublishRefusesExistingRegularFile(t *testing.T) {
 func TestPublishRecoversInterruptedReplacement(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultSiteConfig()
-	state := filepath.Join(root, publicationState(cfg.OutputDir))
+	state := filepath.Join(root, safepath.PublicationStatePath(cfg.OutputDir))
 	target := filepath.Join(root, cfg.OutputDir)
 	sentinel := errors.New("generation failed")
 	publish := func(text string) error {
@@ -89,7 +90,7 @@ func TestPublishSerializesWriters(t *testing.T) {
 func TestPublicationRejectsSourceInsideRecoveryState(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultSiteConfig()
-	cfg.DataDir = filepath.Join(publicationState(cfg.OutputDir), "previous")
+	cfg.DataDir = filepath.Join(safepath.PublicationStatePath(cfg.OutputDir), "previous")
 	source := filepath.Join(root, cfg.DataDir)
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
@@ -118,7 +119,7 @@ func TestPublicationRejectsSourceInsideRecoveryState(t *testing.T) {
 func TestPublicationRejectsAliasOfRecoveryState(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultSiteConfig()
-	state := filepath.Join(root, publicationState(cfg.OutputDir))
+	state := filepath.Join(root, safepath.PublicationStatePath(cfg.OutputDir))
 	source := filepath.Join(state, "previous")
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
