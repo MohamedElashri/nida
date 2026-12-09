@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"path"
 	"regexp"
 	"strings"
 
@@ -22,7 +23,7 @@ var rewritePatterns = []struct {
 // rewriteHTML points asset references at their fingerprinted names.
 // basePath is the base_url path, such as "/blog", that site-relative
 // references start with.
-func rewriteHTML(html string, manifest Manifest, basePath string) string {
+func rewriteHTML(html string, manifest Manifest, basePath, document string) string {
 	if len(manifest) == 0 {
 		return html
 	}
@@ -38,11 +39,11 @@ func rewriteHTML(html string, manifest Manifest, basePath string) string {
 					continue
 				}
 				original := submatches[idx]
-				mapped, ok := lookupManifest(manifest, original, basePath)
+				mapped, ok := lookupManifest(manifest, original, basePath, document)
 				if ok {
 					return strings.Replace(match, original, mapped, 1)
 				}
-				if rewritten, changed := rewriteSrcset(original, manifest, basePath); changed {
+				if rewritten, changed := rewriteSrcset(original, manifest, basePath, document); changed {
 					return strings.Replace(match, original, rewritten, 1)
 				}
 			}
@@ -53,26 +54,33 @@ func rewriteHTML(html string, manifest Manifest, basePath string) string {
 	return html
 }
 
-func lookupManifest(manifest Manifest, path, basePath string) (string, bool) {
-	if route.IsAbsoluteURL(path) {
+func lookupManifest(manifest Manifest, value, basePath, document string) (string, bool) {
+	if route.IsAbsoluteURL(value) {
 		return "", false
 	}
-
-	path, suffix := route.SplitSuffix(path)
-
-	// Site-relative references carry the base path; others name the
-	// asset directly.
-	prefix := ""
-	if rest, ok := strings.CutPrefix(path, basePath+"/"); ok && strings.HasPrefix(path, "/") {
-		prefix, path = basePath+"/", rest
+	ref, suffix := route.SplitSuffix(value)
+	if ref == "" {
+		return "", false
 	}
-	if mapped, ok := manifest[path]; ok {
-		return prefix + mapped + suffix, true
+	if strings.HasPrefix(ref, "/") {
+		prefix := basePath + "/"
+		target, ok := strings.CutPrefix(ref, prefix)
+		if !ok {
+			return "", false
+		}
+		mapped, ok := manifest[target]
+		return prefix + mapped + suffix, ok
 	}
-	return "", false
+
+	target := path.Join(path.Dir(document), ref)
+	mapped, ok := manifest[target]
+	if !ok {
+		return "", false
+	}
+	return ref[:strings.LastIndex(ref, "/")+1] + path.Base(mapped) + suffix, true
 }
 
-func rewriteSrcset(srcset string, manifest Manifest, basePath string) (string, bool) {
+func rewriteSrcset(srcset string, manifest Manifest, basePath, document string) (string, bool) {
 	parts := strings.Split(srcset, ",")
 	changed := false
 	for i, part := range parts {
@@ -84,7 +92,7 @@ func rewriteSrcset(srcset string, manifest Manifest, basePath string) (string, b
 		if len(fields) == 0 {
 			continue
 		}
-		if mapped, ok := lookupManifest(manifest, fields[0], basePath); ok {
+		if mapped, ok := lookupManifest(manifest, fields[0], basePath, document); ok {
 			fields[0] = mapped
 			parts[i] = strings.Join(fields, " ")
 			changed = true

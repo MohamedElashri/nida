@@ -321,7 +321,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, outputDir); err != nil {
 		return writeCommandError(stderr, fmt.Errorf("check output dir: %w", err))
 	}
-	instance, err := server.Start(ctx, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
+	instance, err := server.Start(ctx, absSiteRoot, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
@@ -330,10 +330,13 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	stderrColors := colorsFor(stderr)
 	_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d routes=%d rendered=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), current.path, current.cfg.Drafts, current.cfg.Server.Host, current.cfg.Server.Port, len(current.state.Index.RouteRegistry), len(current.pages), stdoutColors.highlight(instance.Address))
 
+	watcherDone := make(chan struct{})
 	go func() {
+		defer close(watcherDone)
 		err := watcher.Run(ctx, watcher.Options{
-			SiteRoot:  opts.siteRoot,
-			OutputDir: current.cfg.OutputDir,
+			SiteRoot:   opts.siteRoot,
+			OutputDir:  current.cfg.OutputDir,
+			ConfigPath: current.path,
 			OnChange: func(paths []string) {
 				_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
 				next, buildErr := rebuildSite(opts, current)
@@ -357,6 +360,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	}()
 
 	<-ctx.Done()
+	<-watcherDone
 	_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "shutting down")
 	return 0
 }
@@ -366,19 +370,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	return buildAndPublish(opts.siteRoot, cfg, path)
-}
-
-func buildAndPublish(siteRoot string, cfg config.SiteConfig, path string) (buildResult, error) {
-	result, err := renderBuildState(siteRoot, cfg, path)
-	if err != nil {
-		return buildResult{}, err
-	}
-	if err := publishSite(siteRoot, result); err != nil {
-		return buildResult{}, err
-	}
-	result.images = nil
-	return result, nil
+	return publishSite(opts.siteRoot, cfg, path)
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {

@@ -43,7 +43,7 @@ Flags shared by commands are registered by `addSiteFlags` (`--site`, `--config`)
 3. `render.RenderSite` loads templates and data files, then renders sections, pages (in parallel), taxonomy pages, and the 404 page.
 4. The output plan records the destination of every page, generated file, static asset, and bundle resource. Enabled asset transformations contribute their actual output names.
 5. The build writes to a staging directory and rewrites references to fingerprinted assets.
-6. Only a complete build replaces the output directory. Generation errors leave the last build available.
+6. Only a complete build replaces the output directory. A process-owned lock protects replacement and the sibling publication state retains the last output across an interruption.
 
 `runBuild` prints the page and route counts and the elapsed time. The returned `buildResult` holds the config, config path, `site.State`, and rendered pages; serve mode keeps it as the baseline for rebuilds.
 

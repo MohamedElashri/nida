@@ -29,7 +29,7 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	if _, err := emitSite(opts.siteRoot, result, plan); err != nil {
+	if err := emitSite(opts.siteRoot, result, plan, nil); err != nil {
 		return writeCommandError(stderr, err)
 	}
 	state, pages := result.state, result.pages

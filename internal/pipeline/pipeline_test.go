@@ -188,3 +188,21 @@ func TestProcessCopiesWebPWithoutResizing(t *testing.T) {
 		t.Fatalf("expected the WebP file to be copied: %v", err)
 	}
 }
+
+func TestEmitStaticRejectsSameLayerSassCollision(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "static", "css")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"main.scss", "main.sass"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.SCSS.Enabled = true
+	if _, err := EmitStatic(root, cfg, nil); err == nil || !strings.Contains(err.Error(), "same stylesheet") {
+		t.Fatalf("expected a same-layer stylesheet conflict, got %v", err)
+	}
+}

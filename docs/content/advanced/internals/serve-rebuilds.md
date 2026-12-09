@@ -33,7 +33,7 @@ On macOS, the native watcher monitors both files and directories: directory even
 
 The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
 
-Changed paths are passed back to `internal/cli` as site-relative paths.
+Changes inside the site are reported as site-relative paths. If the selected config is outside the site, Nida watches that file separately and reports its full path. Rebuild callbacks run one at a time.
 
 ## Rebuilds
 

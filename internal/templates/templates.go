@@ -79,10 +79,10 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *ImageOutputs
 	if err != nil {
 		return Set{}, err
 	}
-	return loadFromRoots(templateRoots, funcs)
+	return loadFromRoots(absSiteRoot, templateRoots, funcs)
 }
 
-func loadFromRoots(roots []string, funcs template.FuncMap) (Set, error) {
+func loadFromRoots(siteRoot string, roots []string, funcs template.FuncMap) (Set, error) {
 	var shared []string
 	entries := map[string]string{}
 
@@ -142,7 +142,7 @@ func loadFromRoots(roots []string, funcs template.FuncMap) (Set, error) {
 			return Set{}, fmt.Errorf("parse built-in templates: %w", err)
 		}
 		for _, file := range files {
-			data, err := os.ReadFile(file)
+			data, err := safepath.ReadFile(siteRoot, file)
 			if err != nil {
 				return Set{}, fmt.Errorf("read template %q: %w", file, err)
 			}
