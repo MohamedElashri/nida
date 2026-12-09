@@ -15,9 +15,16 @@ permissions:
 jobs:
   macos-watcher:
     needs: vendor-dependabot
-    if: ${{ !cancelled() && (needs.vendor-dependabot.result == 'success' || needs.vendor-dependabot.result == 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     steps:
+      - name: Require successful vendoring when enabled
+        if: ${{ needs.vendor-dependabot.result != 'success' && needs.vendor-dependabot.result != 'skipped' }}
+        shell: bash
+        run: |
+          echo '::error::Dependabot vendoring did not complete successfully.'
+          exit 1
+
       - name: Check out source
         uses: actions/checkout@v7.0.1
         with:
@@ -35,9 +42,16 @@ jobs:
 
   test:
     needs: vendor-dependabot
-    if: ${{ !cancelled() && (needs.vendor-dependabot.result == 'success' || needs.vendor-dependabot.result == 'skipped') }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Require successful vendoring when enabled
+        if: ${{ needs.vendor-dependabot.result != 'success' && needs.vendor-dependabot.result != 'skipped' }}
+        shell: bash
+        run: |
+          echo '::error::Dependabot vendoring did not complete successfully.'
+          exit 1
+
       - name: Check out source
         uses: actions/checkout@v7.0.1
         with:
