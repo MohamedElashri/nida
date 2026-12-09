@@ -5,7 +5,7 @@ weight = 70
 template = "page"
 +++
 
-`nida serve` is a full build plus a local server and watcher. It uses the same initial build as `nida build`, then keeps the previous `buildResult` in memory for rebuild decisions.
+`nida serve` is a full build plus a local server and watcher. It uses the same output plan as `nida build` and can serve the previous publication during the initial refresh.
 
 ## Server
 
@@ -40,6 +40,8 @@ Watching starts before the first build. Changes that happen during a build queue
 Changes inside the site are reported as site-relative paths. If the selected config is outside the site, Nida watches that file separately and reports its full path. Rebuild callbacks run one at a time.
 
 ## Rebuilds
+
+Preview caches the encoded variants of unchanged images for the session. Interrupting preview cancels image work before publishing and closes open live reload connections.
 
 Every source change runs the same render and publish pipeline as `nida build`. Replacing the complete output tree removes deleted routes, old fingerprints, obsolete image variants, and files from themes that are no longer active. The watcher skips the output tree and the temporary paths used to publish it.
 

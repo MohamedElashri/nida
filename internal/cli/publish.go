@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 
 	"github.com/MohamedElashri/nida/internal/assets"
@@ -15,13 +16,18 @@ import (
 	"github.com/MohamedElashri/nida/internal/route"
 )
 
-func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error, deferSass bool) error {
+func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error, opts pipeline.EmitOptions) error {
+	if opts.Context != nil {
+		if err := opts.Context.Err(); err != nil {
+			return err
+		}
+	}
 	for _, page := range result.pages {
 		if err := plan.Page(page); err != nil {
 			return err
 		}
 	}
-	manifest, err := pipeline.EmitStatic(siteRoot, result.cfg, plan.Emit, deferSass)
+	manifest, err := pipeline.EmitStatic(siteRoot, result.cfg, plan.Emit, opts)
 	deferred := errors.Is(err, pipeline.ErrSassDeferred)
 	if err != nil && !deferred {
 		return err
@@ -40,7 +46,7 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 			return err
 		}
 	}
-	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit); err != nil {
+	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit, opts); err != nil {
 		return err
 	}
 	if err := checkPublishedImages(result, plan); err != nil {
@@ -74,19 +80,36 @@ func checkPublishedImages(result buildResult, plan *output.Plan) error {
 	return nil
 }
 
-func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, compileSass bool) (buildResult, error) {
+func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts pipeline.EmitOptions) (buildResult, error) {
+	if opts.Context != nil {
+		if err := opts.Context.Err(); err != nil {
+			return buildResult{}, err
+		}
+	}
 	var result buildResult
 	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
+		emit := func(name, source string, body io.Reader) error {
+			if opts.Context != nil {
+				if err := opts.Context.Err(); err != nil {
+					return err
+				}
+			}
+			return plan.Emit(name, source, body)
+		}
 		var err error
-		result, err = renderBuildState(siteRoot, cfg, configPath, plan.Emit)
+		result, err = renderBuildState(siteRoot, cfg, configPath, emit)
 		if err != nil {
 			return err
 		}
-		return emitSite(siteRoot, result, plan, func(manifest pipeline.Manifest) error {
+		err = emitSite(siteRoot, result, plan, func(manifest pipeline.Manifest) error {
 			stagedConfig := cfg
 			stagedConfig.OutputDir = stage
 			return pipeline.RewriteOutputFiles(siteRoot, stagedConfig, manifest)
-		}, !compileSass)
+		}, opts)
+		if err != nil || opts.Context == nil {
+			return err
+		}
+		return opts.Context.Err()
 	})
 	if errors.Is(err, pipeline.ErrSassDeferred) {
 		err = errSassOptIn

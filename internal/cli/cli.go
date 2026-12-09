@@ -17,6 +17,8 @@ import (
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/scaffold"
@@ -41,6 +43,16 @@ type commandOptions struct {
 	external          bool
 	allowPrivateLinks bool
 	compileSass       bool
+	buildContext      context.Context
+	imageCache        *pipeline.ImageVariantCache
+}
+
+func (opts commandOptions) emitOptions() pipeline.EmitOptions {
+	return pipeline.EmitOptions{
+		Context:    opts.buildContext,
+		DeferSass:  !opts.compileSass,
+		ImageCache: opts.imageCache,
+	}
 }
 
 type initOptions struct {
@@ -313,6 +325,8 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 		return writeCommandError(stderr, err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	opts.buildContext = ctx
+	opts.imageCache = &pipeline.ImageVariantCache{}
 	ready := make(chan struct{})
 	watcherDone := make(chan error, 1)
 	changes := make(chan []string, 1)
@@ -362,34 +376,68 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	if activeConfig.OutputDir != cfg.OutputDir {
 		return writeCommandError(stderr, errors.New("output_dir changed during startup; restart serve to use the new directory"))
 	}
-	current, err := publishSite(opts.siteRoot, activeConfig, path, opts.compileSass)
-	if err != nil {
-		return writeCommandError(stderr, err)
-	}
-	if ctx.Err() != nil {
-		return 0
-	}
-	writeWarnings(stderr, current.cfg.Warnings)
-
 	absSiteRoot, err := filepath.Abs(opts.siteRoot)
 	if err != nil {
 		return writeCommandError(stderr, fmt.Errorf("resolve site root %q: %w", opts.siteRoot, err))
 	}
-	outputDir, err := safepath.Join(absSiteRoot, current.cfg.OutputDir)
+	outputDir, err := safepath.Join(absSiteRoot, activeConfig.OutputDir)
 	if err != nil {
 		return writeCommandError(stderr, fmt.Errorf("resolve output dir: %w", err))
 	}
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, outputDir); err != nil {
 		return writeCommandError(stderr, fmt.Errorf("check output dir: %w", err))
 	}
-	instance, err := server.Start(ctx, absSiteRoot, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
-	if err != nil {
-		return writeCommandError(stderr, err)
-	}
 
 	stdoutColors := colorsFor(stdout)
 	stderrColors := colorsFor(stderr)
-	_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d routes=%d rendered=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), current.path, current.cfg.Drafts, current.cfg.Server.Host, current.cfg.Server.Port, len(current.state.Index.RouteRegistry), len(current.pages), stdoutColors.highlight(instance.Address))
+	var instance *server.Instance
+	listen := func(result buildResult) error {
+		cfg := result.cfg
+		started, err := server.Start(ctx, absSiteRoot, outputDir, cfg.Server.Host, cfg.Server.Port, cfg.Server.Livereload, config.BasePath(cfg.BaseURL))
+		if err != nil {
+			return err
+		}
+		instance = started
+		_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), result.path, cfg.Drafts, cfg.Server.Host, cfg.Server.Port, stdoutColors.highlight(instance.Address))
+		return nil
+	}
+	reportRebuild := func(result buildResult) {
+		_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(result.state.Index.AllPages), len(result.state.Index.RouteRegistry), len(result.pages))
+	}
+	current := buildResult{cfg: activeConfig, path: path}
+	if output.CanServePublished(absSiteRoot, outputDir, activeConfig) {
+		if _, err := output.CheckPlan(absSiteRoot, activeConfig, path); err != nil {
+			return writeCommandError(stderr, err)
+		}
+		if err := listen(current); err != nil {
+			return writeCommandError(stderr, err)
+		}
+		_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "refreshing previously published output")
+	} else {
+		_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "building initial site")
+	}
+
+	next, err := publishSite(opts.siteRoot, activeConfig, path, opts.emitOptions())
+	if ctx.Err() != nil {
+		return 0
+	}
+	if err != nil {
+		if instance == nil {
+			return writeCommandError(stderr, err)
+		}
+		_, _ = fmt.Fprintf(stderr, "%s initial rebuild failed: %v\n", stderrColors.error("error:"), err)
+	} else {
+		current = next
+		writeWarnings(stderr, next.cfg.Warnings)
+		if instance == nil {
+			if err := listen(current); err != nil {
+				return writeCommandError(stderr, err)
+			}
+		} else {
+			instance.Reload()
+			reportRebuild(current)
+		}
+	}
 
 	for ctx.Err() == nil {
 		select {
@@ -399,6 +447,9 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 			}
 			_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
 			next, err := rebuildSite(opts, current)
+			if ctx.Err() != nil {
+				break
+			}
 			if err != nil {
 				_, _ = fmt.Fprintf(stderr, "%s rebuild failed: %v\n", stderrColors.error("error:"), err)
 				continue
@@ -406,7 +457,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 			writeWarnings(stderr, next.cfg.Warnings)
 			current = next
 			instance.Reload()
-			_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(current.state.Index.AllPages), len(current.state.Index.RouteRegistry), len(current.pages))
+			reportRebuild(current)
 		case err := <-watcherErrors:
 			_, _ = fmt.Fprintf(stderr, "%s watcher snapshot failed: %v\n", stderrColors.error("error:"), err)
 		case err := <-watcherDone:
@@ -426,7 +477,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	return publishSite(opts.siteRoot, cfg, path, opts.compileSass)
+	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions())
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {

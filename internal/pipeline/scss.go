@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +22,7 @@ var ErrSassUnavailable = errors.New("SCSS compilation requires the 'sass' CLI")
 // ErrSassDeferred means validation reserved known paths without invoking Sass.
 var ErrSassDeferred = errors.New("Sass compilation was deferred")
 
-func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, deferSass bool, emit func(string, string, []byte) error) error {
+func emitSCSS(ctx context.Context, siteRoot, staticRoot string, cfg config.SiteConfig, deferSass bool, emit func(string, string, []byte) error) error {
 	entryDir := cfg.Pipeline.SCSS.EntryDir
 	if entryDir == "" {
 		entryDir = "css"
@@ -88,7 +89,7 @@ func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, deferSass bool
 	}
 	for _, rel := range names {
 		src := sources[rel]
-		cmd := exec.Command(sass, "--no-source-map", "--style=compressed", src)
+		cmd := exec.CommandContext(ctx, sass, "--no-source-map", "--style=compressed", src)
 		cmd.Stderr = os.Stderr
 		data, err := cmd.Output()
 		if err != nil {

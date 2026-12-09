@@ -11,7 +11,8 @@ All notable changes to Nida are documented here.
 ### Fixed
 * Keep shortcode examples literal in code and comments. Skip image generation for unpublished pages.
 * Correct encoded URLs, asset fingerprints, and responsive image checks. Use root-relative or absolute image URLs on custom 404 pages.
-* Reject output paths that collide across filesystems. Stream preview assets and recover after Linux watcher overflow.
+* Reject output paths that collide across filesystems.
+* Serve the previous build during preview startup, reuse unchanged images on edits, and cancel rebuilds on Ctrl+C. Recover after Linux watcher overflow.
 
 ### Changed
 * Update regexp2 to 2.14.0 and actions/setup-go to 7.1.0.

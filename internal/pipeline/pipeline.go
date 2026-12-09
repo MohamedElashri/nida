@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,21 @@ type Manifest map[string]string
 // EmitFile consumes a file before returning. The source describes its owner.
 type EmitFile func(relativePath, source string, body io.Reader) error
 
+// EmitOptions controls optional external compilation and reuse of image
+// derivatives for a single preview session.
+type EmitOptions struct {
+	Context    context.Context
+	DeferSass  bool
+	ImageCache *ImageVariantCache
+}
+
+func (opts EmitOptions) ctx() context.Context {
+	if opts.Context != nil {
+		return opts.Context
+	}
+	return context.Background()
+}
+
 func Process(siteRoot string, cfg config.SiteConfig) (Manifest, error) {
 	if !cfg.Pipeline.Active() {
 		return nil, nil
@@ -29,7 +45,7 @@ func Process(siteRoot string, cfg config.SiteConfig) (Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return emitStatic(siteRoot, cfg, directoryEmitter(siteRoot, outputRoot), false, false)
+	return emitStatic(siteRoot, cfg, directoryEmitter(siteRoot, outputRoot), false, EmitOptions{})
 }
 
 func directoryEmitter(siteRoot, outputRoot string) EmitFile {
@@ -59,11 +75,15 @@ func directoryEmitter(siteRoot, outputRoot string) EmitFile {
 
 // EmitStatic resolves site and theme overrides and emits every output path
 // without writing it directly. The same producer is used for builds and check.
-func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, deferSass bool) (Manifest, error) {
-	return emitStatic(siteRoot, cfg, emit, true, deferSass)
+func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, opts EmitOptions) (Manifest, error) {
+	return emitStatic(siteRoot, cfg, emit, true, opts)
 }
 
-func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals, deferSass bool) (Manifest, error) {
+func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals bool, opts EmitOptions) (Manifest, error) {
+	ctx := opts.ctx()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	siteRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return nil, err
@@ -88,10 +108,10 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	var pending []pendingStylesheet
 	var deferred error
 	if cfg.Pipeline.SCSS.Enabled {
-		err := emitSCSS(siteRoot, staticRoot, cfg, deferSass, func(rel, source string, data []byte) error {
+		err := emitSCSS(ctx, siteRoot, staticRoot, cfg, opts.DeferSass, func(rel, source string, data []byte) error {
 			seen[rel] = true
 			if cfg.Pipeline.Fingerprint {
-				if !deferSass {
+				if !opts.DeferSass {
 					pending = append(pending, pendingStylesheet{rel: rel, source: source, data: data})
 				}
 				return nil
@@ -109,6 +129,9 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 			return nil, err
 		}
 		err := filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if file == root && os.IsNotExist(err) {
 				return nil
 			}
@@ -130,7 +153,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 				return nil
 			}
 			seen[rel] = true
-			return emitStaticFile(siteRoot, file, rel, cfg, manifest, &pending, emit, originals)
+			return emitStaticFile(siteRoot, file, rel, cfg, manifest, &pending, emit, originals, opts)
 		})
 		if err != nil {
 			return nil, err
@@ -151,7 +174,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	return manifest, deferred
 }
 
-func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, originals bool) error {
+func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, originals bool, opts EmitOptions) error {
 	input, err := safepath.OpenFile(root, file)
 	if err != nil {
 		return err
@@ -193,7 +216,7 @@ func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Mani
 		return nil
 	}
 
-	return emitImageVariants(original, rel, file, cfg, true, func(variant, source string, body io.Reader) error {
+	return emitImageVariants(original, rel, file, cfg, true, opts, func(variant, source string, body io.Reader) error {
 		if !fingerprint {
 			return emit(variant, source, body)
 		}
