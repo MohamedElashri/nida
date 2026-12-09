@@ -44,15 +44,10 @@ func RenderDocument(source string, cfg config.SiteConfig, env Env) (Result, erro
 	if err != nil {
 		return Result{}, err
 	}
-	result, err := renderMarkdownCore(processed.Source, cfg, env)
-	if err != nil {
-		return Result{}, err
-	}
-	result.HTML = restoreShortcodeHTML(result.HTML, processed.Replacements)
-	return result, nil
+	return renderMarkdownCore(processed, cfg, env)
 }
 
-func newEngine(cfg config.SiteConfig, env Env) goldmark.Markdown {
+func newEngine(cfg config.SiteConfig, env Env, replacements map[int]shortcodeReplacement) goldmark.Markdown {
 	pathLookup := env.Lookup
 	options := []renderer.Option{
 		renderer.WithNodeRenderers(
@@ -75,6 +70,13 @@ func newEngine(cfg config.SiteConfig, env Env) goldmark.Markdown {
 		parser.WithAttribute(),
 		parser.WithASTTransformers(util.Prioritized(calloutTransformer{translate: env.Translate}, 100)),
 	}
+	if len(replacements) > 0 {
+		parserOptions = append(parserOptions,
+			parser.WithInlineParsers(util.Prioritized(shortcodeInlineParser{replacements}, 100)),
+			parser.WithBlockParsers(util.Prioritized(shortcodeBlockParser{replacements}, 100)),
+		)
+		options = append(options, renderer.WithNodeRenderers(util.Prioritized(shortcodeRenderer{replacements}, 500)))
+	}
 	// Math is parsed even when it is off, so TeX in a site without math
 	// fails the build instead of showing up as raw dollar signs.
 	parserOptions = append(parserOptions,
@@ -90,11 +92,14 @@ func newEngine(cfg config.SiteConfig, env Env) goldmark.Markdown {
 	)
 }
 
-func renderMarkdownCore(source string, cfg config.SiteConfig, env Env) (Result, error) {
-	engine := newEngine(cfg, env)
-	src := []byte(source)
+func renderMarkdownCore(document shortcodeResult, cfg config.SiteConfig, env Env) (Result, error) {
+	engine := newEngine(cfg, env, document.Replacements)
+	src := []byte(document.Source)
 	ctx := parser.NewContext(parser.WithIDs(newHeadingIDs(src)))
 	doc := engine.Parser().Parse(text.NewReader(src), parser.WithContext(ctx))
+	if err := validateShortcodePlacement(doc, document.Replacements); err != nil {
+		return Result{}, fmt.Errorf("render markdown: %w", err)
+	}
 
 	var buf bytes.Buffer
 	if err := engine.Renderer().Render(&buf, src, doc); err != nil {

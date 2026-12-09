@@ -278,6 +278,38 @@ func TestHeadingIDsAvoidLaterCustomIDs(t *testing.T) {
 	}
 }
 
+type testingShortcodes struct{}
+
+func (testingShortcodes) Has(name string) bool { return name == "badge" }
+
+func (testingShortcodes) Render(*ShortcodeCall) (string, error) {
+	return "<strong>Badge</strong>", nil
+}
+
+func TestShortcodesRenderInMarkdown(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	env := Env{Shortcodes: testingShortcodes{}}
+	source := "## Welcome {{< badge />}}\n\nBefore {{< badge />}} after.\n\n{{< badge />}}\n"
+	result, err := RenderDocument(source, cfg, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<h2 id="welcome">Welcome <strong>Badge</strong></h2>`,
+		`<p>Before <strong>Badge</strong> after.</p>`,
+	} {
+		if !strings.Contains(result.HTML, want) {
+			t.Errorf("expected %q in %s", want, result.HTML)
+		}
+	}
+	if !strings.HasSuffix(result.HTML, "<strong>Badge</strong>") {
+		t.Errorf("standalone shortcode should render without a paragraph: %q", result.HTML)
+	}
+	if len(result.TOC) != 1 || result.TOC[0].Title != "Welcome" {
+		t.Errorf("unexpected TOC: %+v", result.TOC)
+	}
+}
+
 func TestRenderNestedDetails(t *testing.T) {
 	src := "{% details(summary=\"Outer\") %}\nA\n\n{% details(summary=\"Inner\") %}\nB\n{% end %}\n\nC\n{% end %}\n\nAfter.\n"
 	got, err := Render(src, config.DefaultSiteConfig(), nil)
