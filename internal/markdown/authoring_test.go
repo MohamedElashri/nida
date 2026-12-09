@@ -323,3 +323,26 @@ func TestRenderNestedDetails(t *testing.T) {
 		t.Fatalf("expected C inside the outer block, got\n%s", got)
 	}
 }
+
+func TestShortcodesAreLiteralInIndentedCodeAndComments(t *testing.T) {
+	source := "    {{< sample-indented >}}\n\n" +
+		"> ~~~\n> {{< sample-fenced >}}\n> ~~~\n\n" +
+		"<!-- {{< sample-comment >}} -->\n\n" +
+		"Text <!-- {{< sample-inline-comment >}} --> continues.\n"
+	cfg := config.DefaultSiteConfig()
+	cfg.Markdown.UnsafeHTML = true
+	result, err := RenderDocument(source, cfg, Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"{{&lt; sample-indented &gt;}}",
+		"{{&lt; sample-fenced &gt;}}",
+		"<!-- {{< sample-comment >}} -->",
+		"<!-- {{< sample-inline-comment >}} -->",
+	} {
+		if !strings.Contains(result.HTML, want) {
+			t.Errorf("missing literal %q in %s", want, result.HTML)
+		}
+	}
+}

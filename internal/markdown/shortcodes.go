@@ -11,6 +11,10 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
 )
 
 var (
@@ -91,7 +95,10 @@ type shortcodeResult struct {
 }
 
 func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcodeResult, error) {
-	code := codeRanges(source)
+	if !strings.Contains(source, "{{<") && !strings.Contains(source, "{%") {
+		return shortcodeResult{Source: source}, nil
+	}
+	code := literalRanges(source)
 	replacements := map[int]shortcodeReplacement{}
 	var out strings.Builder
 
@@ -405,6 +412,56 @@ func (c codeSpans) skip(pos int) int {
 		return c[i][1]
 	}
 	return pos + 1
+}
+
+// literalRanges augments the inline and fence scan with Goldmark's source
+// positions for indented code, nested fences, and HTML comments.
+func literalRanges(source string) codeSpans {
+	spans := codeRanges(source)
+	if !strings.ContainsAny(source, "\n\t<") {
+		return spans
+	}
+
+	markdown := []byte(source)
+	engine := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote))
+	doc := engine.Parser().Parse(text.NewReader(markdown))
+	add := func(segments *text.Segments) {
+		if segments.Len() > 0 {
+			spans = append(spans, [2]int{segments.At(0).Start, segments.At(segments.Len() - 1).Stop})
+		}
+	}
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := node.(type) {
+		case *ast.CodeBlock, *ast.FencedCodeBlock:
+			add(node.Lines())
+		case *ast.HTMLBlock:
+			if n.HTMLBlockType == ast.HTMLBlockType2 {
+				add(n.Lines())
+				if n.HasClosure() {
+					spans = append(spans, [2]int{n.ClosureLine.Start, n.ClosureLine.Stop})
+				}
+			}
+		case *ast.RawHTML:
+			if n.Segments.Len() > 0 && strings.HasPrefix(source[n.Segments.At(0).Start:], "<!--") {
+				add(n.Segments)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	merged := spans[:0]
+	for _, span := range spans {
+		if last := len(merged) - 1; last >= 0 && span[0] <= merged[last][1] {
+			merged[last][1] = max(merged[last][1], span[1])
+			continue
+		}
+		merged = append(merged, span)
+	}
+	return merged
 }
 
 func codeRanges(source string) codeSpans {
