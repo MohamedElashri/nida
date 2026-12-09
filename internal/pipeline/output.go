@@ -47,7 +47,7 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 		if err != nil {
 			return err
 		}
-		rewritten := rewriteHTML(string(data), manifest, config.BasePath(cfg.BaseURL), filepath.ToSlash(rel))
+		rewritten := rewriteHTML(string(data), manifest, cfg.BaseURL, filepath.ToSlash(rel))
 		if rewritten == string(data) {
 			return nil
 		}
