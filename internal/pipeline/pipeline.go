@@ -152,7 +152,7 @@ func processStaticFiles(outputRoot, relDir, absDir string, cfg config.SiteConfig
 			if err := safepath.RejectSymlink(srcPath); err != nil {
 				return fmt.Errorf("check %q: %w", relPath, err)
 			}
-			data, err := os.ReadFile(srcPath)
+			data, err := safepath.ReadFile(absDir, srcPath)
 			if err != nil {
 				return fmt.Errorf("read %q: %w", relPath, err)
 			}
@@ -160,7 +160,7 @@ func processStaticFiles(outputRoot, relDir, absDir string, cfg config.SiteConfig
 			continue
 		}
 		if cfg.Pipeline.MinifyCSS || cfg.Pipeline.MinifyJS {
-			data, err := os.ReadFile(srcPath)
+			data, err := safepath.ReadFile(absDir, srcPath)
 			if err != nil {
 				return fmt.Errorf("read %q: %w", relPath, err)
 			}
@@ -180,7 +180,7 @@ func processStaticFiles(outputRoot, relDir, absDir string, cfg config.SiteConfig
 			}
 			manifest[relPath] = fpPath
 		} else {
-			if err := safepath.CopyFile(srcPath, dstPath); err != nil {
+			if err := safepath.CopyFile(absDir, srcPath, outputRoot, dstPath); err != nil {
 				return fmt.Errorf("copy %q: %w", relPath, err)
 			}
 		}

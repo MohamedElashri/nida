@@ -56,7 +56,7 @@ func Copy(siteRoot string, cfg config.SiteConfig) error {
 	}
 
 	for _, staticRoot := range staticRoots {
-		if err := copyDir(staticRoot, outputRoot, cfg); err != nil {
+		if err := copyDir(absSiteRoot, staticRoot, outputRoot, cfg); err != nil {
 			return err
 		}
 	}
@@ -64,7 +64,7 @@ func Copy(siteRoot string, cfg config.SiteConfig) error {
 	return nil
 }
 
-func copyDir(staticRoot, outputRoot string, cfg config.SiteConfig) error {
+func copyDir(siteRoot, staticRoot, outputRoot string, cfg config.SiteConfig) error {
 	if _, err := os.Stat(staticRoot); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -111,7 +111,7 @@ func copyDir(staticRoot, outputRoot string, cfg config.SiteConfig) error {
 			return fmt.Errorf("stat output path %q: %w", target, err)
 		}
 
-		return safepath.CopyFile(path, target)
+		return safepath.CopyFile(siteRoot, path, siteRoot, target)
 	})
 }
 
@@ -176,7 +176,7 @@ func SyncChanged(siteRoot string, cfg config.SiteConfig, changedPaths []string) 
 		if strings.TrimSpace(rel) == "" || skipStatic(cfg, rel) {
 			continue
 		}
-		if err := syncStatic(staticRoots, outputRoot, rel, cfg); err != nil {
+		if err := syncStatic(absSiteRoot, staticRoots, outputRoot, rel, cfg); err != nil {
 			return err
 		}
 	}
@@ -187,7 +187,7 @@ func SyncChanged(siteRoot string, cfg config.SiteConfig, changedPaths []string) 
 // syncStatic updates one output path from the first static root that has
 // it, so the site overrides its theme as in a full build, and removes the
 // output when no root has it.
-func syncStatic(staticRoots []string, outputRoot, rel string, cfg config.SiteConfig) error {
+func syncStatic(siteRoot string, staticRoots []string, outputRoot, rel string, cfg config.SiteConfig) error {
 	target, err := safepath.Join(outputRoot, rel)
 	if err != nil {
 		return fmt.Errorf("resolve output path %q: %w", rel, err)
@@ -199,6 +199,9 @@ func syncStatic(staticRoots []string, outputRoot, rel string, cfg config.SiteCon
 		source, err := safepath.Join(root, rel)
 		if err != nil {
 			return fmt.Errorf("resolve static asset %q: %w", rel, err)
+		}
+		if err := safepath.EnsureNoSymlinkPath(root, source); err != nil {
+			return fmt.Errorf("check static asset %q: %w", source, err)
 		}
 		info, err := os.Lstat(source)
 		if os.IsNotExist(err) {
@@ -225,13 +228,13 @@ func syncStatic(staticRoots []string, outputRoot, rel string, cfg config.SiteCon
 				if !entry.IsDir() && skipStatic(cfg, child) {
 					continue
 				}
-				if err := syncStatic(staticRoots, outputRoot, child, cfg); err != nil {
+				if err := syncStatic(siteRoot, staticRoots, outputRoot, child, cfg); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
-		return safepath.CopyFile(source, target)
+		return safepath.CopyFile(siteRoot, source, siteRoot, target)
 	}
 	if info, err := os.Lstat(target); err == nil && info.IsDir() {
 		// Rendered pages may share the directory, so only an empty one
@@ -340,7 +343,7 @@ func CopyPageBundles(siteRoot string, cfg config.SiteConfig, pages []BundlePage)
 				return fmt.Errorf("page resource %q of %s would overwrite the one of %s; rename one of them", res, page.URL, other)
 			}
 			written[dst] = page.URL
-			if err := safepath.CopyFile(src, dst); err != nil {
+			if err := safepath.CopyFile(absSiteRoot, src, absSiteRoot, dst); err != nil {
 				return fmt.Errorf("copy page resource %q: %w", res, err)
 			}
 			if cfg.Pipeline.Images.Enabled {

@@ -366,7 +366,7 @@ func readFileFunc(siteRoot string, cfg config.SiteConfig) func(string) (string, 
 		if err := safepath.RejectSymlink(fullPath); err != nil {
 			return "", err
 		}
-		data, err := os.ReadFile(fullPath)
+		data, err := safepath.ReadFile(absSiteRoot, fullPath)
 		if err != nil {
 			return "", err
 		}
