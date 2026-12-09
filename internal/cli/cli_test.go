@@ -769,3 +769,38 @@ func TestOutputCollisionKeepsPreviousBuild(t *testing.T) {
 		t.Fatalf("previous output changed: %v", err)
 	}
 }
+
+func TestRebuildUpdatesSectionAndLinksAfterRouteChange(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("content/posts/linker.md", "+++\ntitle = \"Linker\"\n+++\n[Target](@/posts/target.md)")
+	write("content/posts/target.md", "+++\ntitle = \"Target\"\n+++\n")
+	opts := commandOptions{siteRoot: dir}
+	previous, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("content/posts/_index.md", "+++\ntitle = \"Renamed section\"\n+++\n")
+	write("content/posts/target.md", "+++\ntitle = \"Target\"\nslug = \"retargeted\"\n+++\n")
+	if _, _, err := rebuildSite(opts, previous, []string{"content/posts/_index.md", "content/posts/target.md"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"public/posts/index.html":        "Renamed section",
+		"public/posts/linker/index.html": "/posts/retargeted/",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.Contains(got, []byte(want)) {
+			t.Fatalf("%s is missing %q: %v", name, want, err)
+		}
+	}
+}
