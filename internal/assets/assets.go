@@ -364,6 +364,7 @@ func EmitBundles(siteRoot string, cfg config.SiteConfig, pages []BundlePage, emi
 	if err != nil {
 		return err
 	}
+	images := pipeline.NewImageBatch(cfg, opts)
 	for _, page := range pages {
 		sourceDir, err := safepath.Join(contentRoot, page.BundleDir)
 		if err != nil {
@@ -380,13 +381,13 @@ func EmitBundles(siteRoot string, cfg config.SiteConfig, pages []BundlePage, emi
 				return err
 			}
 			if cfg.Pipeline.Images.Enabled {
-				if err := pipeline.EmitBundleVariants(siteRoot, src, rel, cfg, emit, opts); err != nil {
+				if err := images.AddBundle(siteRoot, src, rel, emit); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	return nil
+	return images.Flush()
 }
 
 func emitBundleFile(siteRoot, src, rel string, emit pipeline.EmitFile) error {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/bundled"
+	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/migrate"
 )
 
@@ -882,7 +883,7 @@ func TestRebuildUpdatesSectionAndLinksAfterRouteChange(t *testing.T) {
 	}
 	write("content/posts/linker.md", "+++\ntitle = \"Linker\"\n+++\n[Target](@/posts/target.md)")
 	write("content/posts/target.md", "+++\ntitle = \"Target\"\n+++\n")
-	opts := commandOptions{siteRoot: dir}
+	opts := commandOptions{siteRoot: dir, markdownCache: &markdown.PageCache{}}
 	previous, err := buildSite(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -1035,7 +1036,7 @@ func TestTemplateImagesArePublishedWithoutChangingSources(t *testing.T) {
 			t.Fatalf("check created %s: %v", name, err)
 		}
 	}
-	opts := commandOptions{siteRoot: dir}
+	opts := commandOptions{siteRoot: dir, markdownCache: &markdown.PageCache{}}
 	previous, err := buildSite(opts)
 	if err != nil {
 		t.Fatal(err)

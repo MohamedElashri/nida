@@ -2,6 +2,7 @@ package htmlrefs
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -16,9 +17,14 @@ func DocumentBase(source string, document *url.URL) *url.URL {
 	return document
 }
 
+var baseTag = regexp.MustCompile(`(?i)<base`)
+
 // BaseReference returns the first active HTML base URL. A template's
 // contents belong to a separate document fragment.
 func BaseReference(source string) *url.URL {
+	if !baseTag.MatchString(source) {
+		return nil
+	}
 	root, err := html.Parse(strings.NewReader(source))
 	if err != nil {
 		return nil

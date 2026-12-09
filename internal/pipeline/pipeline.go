@@ -30,6 +30,8 @@ type EmitOptions struct {
 	ImageCache *ImageVariantCache
 	// PlanOnly allows path-only emission when names do not depend on image bytes.
 	PlanOnly bool
+	// ReferencedImages limits generated variants to these output paths when set.
+	ReferencedImages map[string]bool
 }
 
 func (opts EmitOptions) ctx() context.Context {
@@ -109,6 +111,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	seen := map[string]bool{}
 	var pending []pendingStylesheet
 	var deferred error
+	images := NewImageBatch(cfg, opts)
 	if cfg.Pipeline.SCSS.Enabled {
 		err := emitSCSS(ctx, siteRoot, staticRoot, cfg, opts.DeferSass, func(rel, source string, data []byte) error {
 			seen[rel] = true
@@ -155,11 +158,14 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 				return nil
 			}
 			seen[rel] = true
-			return emitStaticFile(siteRoot, file, rel, cfg, manifest, &pending, emit, originals, opts)
+			return emitStaticFile(siteRoot, file, rel, cfg, manifest, &pending, emit, originals, images)
 		})
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := images.Flush(); err != nil {
+		return nil, err
 	}
 	if err := emitStylesheets(pending, manifest, config.BasePath(cfg.BaseURL), emit); err != nil {
 		return nil, err
@@ -176,7 +182,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	return manifest, deferred
 }
 
-func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, originals bool, opts EmitOptions) error {
+func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, originals bool, images *ImageBatch) error {
 	input, err := safepath.OpenFile(root, file)
 	if err != nil {
 		return err
@@ -218,10 +224,7 @@ func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Mani
 		return nil
 	}
 
-	if fingerprint {
-		opts.PlanOnly = false
-	}
-	return emitImageVariants(original, rel, file, cfg, true, opts, func(variant, source string, body io.Reader) error {
+	return images.add(original, rel, file, true, images.opts.PlanOnly && !fingerprint, func(variant, source string, body io.Reader) error {
 		if !fingerprint {
 			return emit(variant, source, body)
 		}

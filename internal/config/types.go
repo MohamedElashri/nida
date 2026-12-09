@@ -143,10 +143,11 @@ func (p PipelineConfig) Active() bool {
 }
 
 type ImageConfig struct {
-	Enabled bool                         `toml:"enabled"`
-	Widths  []int                        `toml:"widths"`
-	Quality int                          `toml:"quality"`
-	Presets map[string]ImagePresetConfig `toml:"presets"`
+	ReferencedOnly bool                         `toml:"referenced_only"`
+	Enabled        bool                         `toml:"enabled"`
+	Widths         []int                        `toml:"widths"`
+	Quality        int                          `toml:"quality"`
+	Presets        map[string]ImagePresetConfig `toml:"presets"`
 }
 
 type ImagePresetConfig struct {

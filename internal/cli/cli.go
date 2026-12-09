@@ -17,6 +17,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
@@ -45,6 +46,7 @@ type commandOptions struct {
 	compileSass       bool
 	buildContext      context.Context
 	imageCache        *pipeline.ImageVariantCache
+	markdownCache     *markdown.PageCache
 }
 
 func (opts commandOptions) emitOptions() pipeline.EmitOptions {
@@ -327,6 +329,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	opts.buildContext = ctx
 	opts.imageCache = &pipeline.ImageVariantCache{}
+	opts.markdownCache = &markdown.PageCache{}
 	ready := make(chan struct{})
 	watcherDone := make(chan error, 1)
 	changes := make(chan []string, 1)
@@ -417,7 +420,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 		_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "building initial site")
 	}
 
-	next, err := publishSite(opts.siteRoot, activeConfig, path, opts.emitOptions())
+	next, err := publishSite(opts.siteRoot, activeConfig, path, opts.emitOptions(), opts.markdownCache)
 	if ctx.Err() != nil {
 		return 0
 	}
@@ -477,7 +480,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions())
+	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions(), opts.markdownCache)
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {

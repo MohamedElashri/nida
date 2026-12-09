@@ -242,7 +242,7 @@ func TestPreviewImageVariantsReuseAndInvalidateEncodedBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		var output []byte
-		err := emitImageVariants(input.Bytes(), rel+".png", "source", cfg, true, opts, func(name, _ string, body io.Reader) error {
+		err := emitTestImage(input.Bytes(), rel+".png", "source", cfg, true, opts, func(name, _ string, body io.Reader) error {
 			if name != rel+".2w.png" {
 				t.Errorf("output name = %q", name)
 			}
@@ -280,7 +280,7 @@ func TestPreviewImageVariantsStopAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	calls := 0
-	err := emitImageVariants(input.Bytes(), "example.png", "source", cfg, true, EmitOptions{Context: ctx}, func(_, _ string, _ io.Reader) error {
+	err := emitTestImage(input.Bytes(), "example.png", "source", cfg, true, EmitOptions{Context: ctx}, func(_, _ string, _ io.Reader) error {
 		calls++
 		cancel()
 		return nil
@@ -322,4 +322,12 @@ func TestPlanOnlyKeepsFingerprintedImagePaths(t *testing.T) {
 	if built[variant] == "" || planned[variant] != built[variant] {
 		t.Fatalf("planned fingerprint %q, want %q", planned[variant], built[variant])
 	}
+}
+
+func emitTestImage(data []byte, rel, source string, cfg config.SiteConfig, strict bool, opts EmitOptions, emit EmitFile) error {
+	batch := NewImageBatch(cfg, opts)
+	if err := batch.add(data, rel, source, strict, opts.PlanOnly, emit); err != nil {
+		return err
+	}
+	return batch.Flush()
 }

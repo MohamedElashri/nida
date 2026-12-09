@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	"image/gif"
@@ -16,8 +15,6 @@ import (
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
-	"github.com/MohamedElashri/nida/internal/parallel"
-	"github.com/MohamedElashri/nida/internal/safepath"
 	"golang.org/x/image/draw"
 )
 
@@ -75,154 +72,16 @@ func ResizeVariants(srcPath, dstDir string, cfg config.SiteConfig) error {
 }
 
 func EmitBundleVariants(root, src, rel string, cfg config.SiteConfig, emit EmitFile, opts EmitOptions) error {
-	if !IsImageFile(rel) {
-		return nil
-	}
-	file, err := safepath.OpenFile(root, src)
-	if err != nil {
+	batch := NewImageBatch(cfg, opts)
+	if err := batch.AddBundle(root, src, rel, emit); err != nil {
 		return err
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, MaxImageBytes+1))
-	if err != nil {
-		return err
-	}
-	return emitImageVariants(data, rel, src, cfg, false, opts, emit)
+	return batch.Flush()
 }
 
 type imageVariant struct {
 	width int
 	data  []byte
-}
-
-func emitImageVariants(data []byte, rel, source string, cfg config.SiteConfig, strict bool, opts EmitOptions, emit EmitFile) error {
-	ctx := opts.ctx()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if len(data) > MaxImageBytes {
-		if strict {
-			return fmt.Errorf("image %q exceeds maximum size of %d bytes", source, MaxImageBytes)
-		}
-		return nil
-	}
-	widths := imageTargetWidths(cfg.Pipeline.Images)
-	ext := filepath.Ext(rel)
-	base := strings.TrimSuffix(rel, ext)
-	write := func(variant imageVariant) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		name := base + "." + strconv.Itoa(variant.width) + "w" + ext
-		return emit(name, source+" (resized image)", bytes.NewReader(variant.data))
-	}
-	cache := opts.ImageCache
-	var key variantKey
-	if cache != nil {
-		key = imageVariantKey(data, widths, cfg.Pipeline.Images.Quality)
-		if cache.used != nil {
-			cache.used[key] = true
-		}
-		if cached, ok := cache.entries[key]; ok {
-			for _, variant := range cached {
-				if err := write(variant); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-	}
-	header, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || !ValidDimensions(header.Width, header.Height) {
-		if strict {
-			return fmt.Errorf("invalid image or dimensions for %q", source)
-		}
-		return nil
-	}
-	src, format, err := image.Decode(bytes.NewReader(data))
-	if err != nil || (format != "jpeg" && format != "png" && format != "gif") {
-		if strict {
-			return fmt.Errorf("cannot resize image %q", source)
-		}
-		return nil
-	}
-	targets := widths[:0]
-	for _, width := range widths {
-		if width <= 0 || width > MaxImageDimension {
-			return fmt.Errorf("invalid image target width %d", width)
-		}
-		if width < header.Width {
-			targets = append(targets, width)
-		}
-	}
-	if opts.PlanOnly {
-		for _, width := range targets {
-			if err := write(imageVariant{width: width}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	src = opaqueFastPath(src)
-	keep := cache != nil && len(cache.entries) < imageCacheEntries
-	var variants []imageVariant
-	var size int
-	resize := func(width int) (imageVariant, error) {
-		if err := ctx.Err(); err != nil {
-			return imageVariant{}, err
-		}
-		height := max(1, header.Height*width/header.Width)
-		resized := scaleImage(src, width, height)
-		if err := ctx.Err(); err != nil {
-			return imageVariant{}, err
-		}
-		var out bytes.Buffer
-		if err := Encode(&out, resized, format, cfg.Pipeline.Images.Quality); err != nil {
-			return imageVariant{}, err
-		}
-		return imageVariant{width: width, data: out.Bytes()}, nil
-	}
-	workers := imageVariantWorkers(header.Height, targets)
-	for group := range slices.Chunk(targets, workers) {
-		var batch []imageVariant
-		if len(group) == 1 {
-			variant, err := resize(group[0])
-			if err != nil {
-				return err
-			}
-			batch = []imageVariant{variant}
-		} else {
-			var err error
-			batch, err = parallel.Map(group, resize)
-			if err != nil {
-				return err
-			}
-		}
-		for _, variant := range batch {
-			if err := write(variant); err != nil {
-				return err
-			}
-			if keep {
-				size += cap(variant.data)
-				if size <= imageCacheLimit-cache.bytes {
-					variants = append(variants, variant)
-				} else {
-					keep = false
-					variants = nil
-				}
-			}
-		}
-	}
-	if keep {
-		if cache.entries == nil {
-			cache.entries = make(map[variantKey][]imageVariant)
-		}
-		cache.entries[key] = variants
-		cache.bytes += size
-		cache.dirty = true
-	}
-	return nil
 }
 
 // Catmull-Rom uses one four-channel float64 intermediate per source
@@ -247,6 +106,11 @@ func ValidDimensions(width, height int) bool {
 		return false
 	}
 	return width <= MaxImagePixels/height
+}
+
+func variantName(rel string, width int) string {
+	ext := filepath.Ext(rel)
+	return strings.TrimSuffix(rel, ext) + "." + strconv.Itoa(width) + "w" + ext
 }
 
 func imageTargetWidths(cfg config.ImageConfig) []int {
