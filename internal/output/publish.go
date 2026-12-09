@@ -3,15 +3,19 @@ package output
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"github.com/gofrs/flock"
 )
 
-// Publish builds in a sibling temporary directory. If generation fails, the
-// existing output is still in place. If promotion fails, restore the backup.
+// Publish builds a replacement tree on the output filesystem. The lock is
+// released by the OS if the process exits, and the next publisher can recover
+// either side of an interrupted promotion.
 func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string) error) error {
 	absRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
@@ -25,36 +29,52 @@ func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string
 	if err != nil {
 		return err
 	}
-	if err := safepath.ValidateRelative("output directory", out, false); err != nil {
-		return err
-	}
+
 	root, err := os.OpenRoot(absRoot)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if err := root.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+	state := publicationState(out)
+	lockPath := filepath.Join(absRoot, state, "lock")
+	if err := safepath.EnsureNoSymlinkPath(absRoot, lockPath); err != nil {
 		return err
 	}
-	temp, err := os.MkdirTemp(filepath.Dir(target), ".nida-build-")
-	if err != nil {
+	if err := root.MkdirAll(state, 0o700); err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(absRoot, temp)
-	if err != nil {
-		_ = os.Remove(temp)
-		return err
-	}
-	keepBackup := false
-	defer func() {
-		if !keepBackup {
-			_ = root.RemoveAll(rel)
+	if info, err := root.Lstat(filepath.Join(state, "lock")); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("publication lock %q must be a regular file", lockPath)
 		}
-	}()
-	next := filepath.Join(rel, "next")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	lock := flock.New(lockPath, flock.SetPermissions(0o600))
+	defer lock.Close()
+	locked, err := lock.TryLock()
+	if err != nil {
+		return fmt.Errorf("lock output directory %q: %w", target, err)
+	}
+	if !locked {
+		return fmt.Errorf("another build is publishing %q", target)
+	}
+
+	if err := claimPublicationState(root, state); err != nil {
+		return err
+	}
+	previous := filepath.Join(state, "previous")
+	next := filepath.Join(state, "next")
+	if err := recoverPublication(root, out, previous); err != nil {
+		return err
+	}
+	if err := root.RemoveAll(next); err != nil {
+		return fmt.Errorf("discard incomplete output: %w", err)
+	}
 	if err := root.Mkdir(next, 0o755); err != nil {
 		return err
 	}
+	defer root.RemoveAll(next)
 	stage, err := root.OpenRoot(next)
 	if err != nil {
 		return err
@@ -64,31 +84,107 @@ func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string
 	if err := errors.Join(buildErr, closeErr); err != nil {
 		return err
 	}
-
-	// Serialize the two renames for competing Nida builds.
-	lock := out + ".nida-lock"
-	if err := root.Mkdir(lock, 0o700); err != nil {
-		return fmt.Errorf("lock output directory %q: %w", target, err)
-	}
-	defer root.Remove(lock)
-	if err := safepath.EnsureNoSymlinkPath(absRoot, target); err != nil {
+	hadPrevious, err := directoryExists(root, out)
+	if err != nil {
 		return err
 	}
-	backup := filepath.Join(rel, "previous")
-	hadPrevious := false
-	if err := root.Rename(out, backup); err == nil {
-		hadPrevious = true
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("set aside previous output: %w", err)
+	if hadPrevious {
+		if err := root.Rename(out, previous); err != nil {
+			return fmt.Errorf("set aside previous output: %w", err)
+		}
 	}
 	if err := root.Rename(next, out); err != nil {
-		if hadPrevious {
-			if restoreErr := root.Rename(backup, out); restoreErr != nil {
-				keepBackup = true
-				return errors.Join(err, fmt.Errorf("restore previous output from %q: %w", filepath.Join(absRoot, backup), restoreErr))
-			}
+		return errors.Join(fmt.Errorf("publish output: %w", err), recoverPublication(root, out, previous))
+	}
+	// Publication has committed. An old tree that is still in use can be
+	// cleaned up by the next build when no readers have it open.
+	_ = root.RemoveAll(previous)
+	return nil
+}
+
+const publicationPrefix = ".nida-build-"
+const publicationMarker = "nida publication v1\n"
+
+func claimPublicationState(root *os.Root, state string) error {
+	marker := filepath.Join(state, "owner")
+	info, err := root.Lstat(marker)
+	if err == nil {
+		if !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
+			return fmt.Errorf("unrecognized publication state %q", state)
 		}
-		return fmt.Errorf("publish output: %w", err)
+		data, err := root.ReadFile(marker)
+		if err != nil {
+			return err
+		}
+		if string(data) != publicationMarker {
+			return fmt.Errorf("unrecognized publication state %q", state)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(state))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() != "lock" && entry.Name() != "owner.pending" {
+			return fmt.Errorf("unrecognized publication state %q", state)
+		}
+	}
+	pending := filepath.Join(state, "owner.pending")
+	if err := root.Remove(pending); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := root.WriteFile(pending, []byte(publicationMarker), 0o600); err != nil {
+		return err
+	}
+	return root.Rename(pending, marker)
+}
+
+func reservedPublicationPath(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if strings.HasPrefix(strings.ToLower(part), publicationPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func publicationState(out string) string {
+	return filepath.Join(filepath.Dir(out), publicationPrefix+filepath.Base(out))
+}
+
+func recoverPublication(root *os.Root, out, previous string) error {
+	hasBackup, err := directoryExists(root, previous)
+	if err != nil || !hasBackup {
+		return err
+	}
+	hasOutput, err := directoryExists(root, out)
+	if err != nil {
+		return err
+	}
+	if hasOutput {
+		// The replacement already reached its final path before interruption.
+		return root.RemoveAll(previous)
+	}
+	if err := root.Rename(previous, out); err != nil {
+		return fmt.Errorf("restore previous output from %q: %w", previous, err)
 	}
 	return nil
+}
+
+func directoryExists(root *os.Root, path string) (bool, error) {
+	info, err := root.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("output path %q must be a directory", path)
+	}
+	return true, nil
 }

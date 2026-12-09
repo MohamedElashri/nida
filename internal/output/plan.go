@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
@@ -21,6 +22,13 @@ type Plan struct {
 
 func NewPlan(stage *os.Root) *Plan {
 	return &Plan{stage: stage, files: map[string]string{}, dirs: map[string]string{}}
+}
+
+func CheckPlan(siteRoot string, cfg config.SiteConfig) (*Plan, error) {
+	if _, err := outputDirectory(siteRoot, cfg); err != nil {
+		return nil, err
+	}
+	return NewPlan(nil), nil
 }
 
 func (p *Plan) Page(page render.Page) error {
