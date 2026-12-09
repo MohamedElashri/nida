@@ -25,7 +25,7 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	plan, err := output.CheckPlan(opts.siteRoot, cfg)
+	plan, err := output.CheckPlan(opts.siteRoot, cfg, path)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}

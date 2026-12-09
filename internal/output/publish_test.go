@@ -18,13 +18,13 @@ func TestPublishRefusesExistingRegularFile(t *testing.T) {
 	if err := os.WriteFile(name, []byte("notes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Publish(root, cfg, func(*Plan, string) error {
+	if err := Publish(root, cfg, "", func(*Plan, string) error {
 		t.Fatal("started generation with invalid destination")
 		return nil
 	}); err == nil || !strings.Contains(err.Error(), "must be a directory") {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if _, err := CheckPlan(root, cfg); err == nil {
+	if _, err := CheckPlan(root, cfg, ""); err == nil {
 		t.Fatal("check accepted a regular file as output")
 	}
 	if data, err := os.ReadFile(name); err != nil || string(data) != "notes" {
@@ -39,7 +39,7 @@ func TestPublishRecoversInterruptedReplacement(t *testing.T) {
 	target := filepath.Join(root, cfg.OutputDir)
 	sentinel := errors.New("generation failed")
 	publish := func(text string) error {
-		return Publish(root, cfg, func(plan *Plan, _ string) error {
+		return Publish(root, cfg, "", func(plan *Plan, _ string) error {
 			return plan.Emit("index.html", "page", strings.NewReader(text))
 		})
 	}
@@ -52,7 +52,7 @@ func TestPublishRecoversInterruptedReplacement(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(state, "next"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := Publish(root, cfg, func(*Plan, string) error {
+	if err := Publish(root, cfg, "", func(*Plan, string) error {
 		data, err := os.ReadFile(filepath.Join(target, "index.html"))
 		if err != nil || string(data) != "previous" {
 			t.Fatalf("previous output was not restored: %q, %v", data, err)
@@ -72,8 +72,8 @@ func TestPublishRecoversInterruptedReplacement(t *testing.T) {
 func TestPublishSerializesWriters(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultSiteConfig()
-	if err := Publish(root, cfg, func(*Plan, string) error {
-		err := Publish(root, cfg, func(*Plan, string) error {
+	if err := Publish(root, cfg, "", func(*Plan, string) error {
+		err := Publish(root, cfg, "", func(*Plan, string) error {
 			t.Fatal("concurrent generation acquired the same output")
 			return nil
 		})
@@ -82,6 +82,35 @@ func TestPublishSerializesWriters(t *testing.T) {
 		}
 		return nil
 	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublicationRejectsSourceInsideRecoveryState(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.DataDir = filepath.Join(publicationState(cfg.OutputDir), "previous")
+	source := filepath.Join(root, cfg.DataDir)
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "settings.toml"), []byte("word = \"keep\""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Dir(source)
+	if err := os.WriteFile(filepath.Join(state, "owner"), []byte(publicationMarker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckPlan(root, cfg, ""); err == nil || !strings.Contains(err.Error(), "data_dir") {
+		t.Fatalf("check should reject a source in the publication state: %v", err)
+	}
+	if err := Publish(root, cfg, "", func(*Plan, string) error {
+		t.Fatal("generation started with an unsafe source")
+		return nil
+	}); err == nil || !strings.Contains(err.Error(), "data_dir") {
+		t.Fatalf("build should reject a source in the publication state: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(source, "settings.toml")); err != nil {
 		t.Fatal(err)
 	}
 }
