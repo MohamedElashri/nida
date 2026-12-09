@@ -96,7 +96,7 @@ nida check ./my-site
 nida check --site ./my-site --external
 ```
 
-Plans the full site without writing files. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output path conflicts, including names that differ only by case. It exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
+Plans the full site without writing files. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output path conflicts, including names that differ only by case or Unicode normalization. It exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
 
 Use root-relative or absolute image URLs in custom 404 pages so assets resolve from nested missing URLs.
 
