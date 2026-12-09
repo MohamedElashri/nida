@@ -266,7 +266,13 @@ func assertFile(t *testing.T, path string, want string) {
 }
 
 func TestPlanRejectsCaseAliasedFilesAndDirectories(t *testing.T) {
-	for _, test := range [][2]string{{"Guide/index.html", "guide/index.html"}, {"Guide/first.html", "guide/second.html"}, {"Guide", "guide/index.html"}} {
+	for _, test := range [][2]string{
+		{"Guide/index.html", "guide/index.html"},
+		{"Guide/first.html", "guide/second.html"},
+		{"Guide", "guide/index.html"},
+		{"Σ/index.html", "ς/index.html"},
+		{"café/index.html", "cafe\u0301/index.html"},
+	} {
 		plan := NewPlan(nil)
 		if err := plan.Emit(test[0], "first", strings.NewReader("a")); err != nil {
 			t.Fatal(err)

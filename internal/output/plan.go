@@ -10,6 +10,8 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 type planEntry struct {
@@ -99,5 +101,5 @@ func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 // Use portable output names even when the current build runs on a
 // case-sensitive filesystem.
 func outputPathKey(name string) string {
-	return strings.ToLower(name)
+	return norm.NFC.String(cases.Fold().String(name))
 }
