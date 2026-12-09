@@ -99,7 +99,7 @@ func TestPublicationRejectsSourceInsideRecoveryState(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := filepath.Dir(source)
-	if err := os.WriteFile(filepath.Join(state, "owner"), []byte(publicationMarker), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "owner"), []byte(safepath.PublicationMarker), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := CheckPlan(root, cfg, ""); err == nil || !strings.Contains(err.Error(), "data_dir") {
