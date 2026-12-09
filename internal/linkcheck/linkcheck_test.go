@@ -82,3 +82,11 @@ func TestPublicDialBoundsDNSAndFallback(t *testing.T) {
 		t.Fatalf("unexpected attempts: %v", attempts)
 	}
 }
+
+func TestCollectReadsActualHTMLLinks(t *testing.T) {
+	links := Collect([]Source{{Path: "sample.md", HTML: "<a href='https://example.test/real?x=1&#38;y=2#section'>Read</a>" +
+		"<span data-href=\"https://example.test/note\">Note</span><!-- <a href=\"https://example.test/comment\">Sample</a> -->"}})
+	if len(links) != 1 || len(links["https://example.test/real?x=1&y=2"]) != 1 {
+		t.Fatalf("unexpected links: %v", links)
+	}
+}
