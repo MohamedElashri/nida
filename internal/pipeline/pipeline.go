@@ -67,6 +67,9 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	if err != nil {
 		return nil, err
 	}
+	if err := safepath.ValidateRelative("static directory", cfg.StaticDir, false); err != nil {
+		return nil, err
+	}
 	staticRoot, err := safepath.Join(siteRoot, cfg.StaticDir)
 	if err != nil {
 		return nil, err

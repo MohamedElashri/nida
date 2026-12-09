@@ -63,11 +63,11 @@ func Load(siteRoot string, cfg config.SiteConfig) (*Set, error) {
 	}
 	roots := append(themeTemplates, siteTemplates)
 	for _, root := range roots {
-		if err := set.loadDir(filepath.Join(root, dirName), funcs); err != nil {
+		if err := set.loadDir(absSiteRoot, filepath.Join(root, dirName), funcs); err != nil {
 			return nil, err
 		}
 	}
-	if err := set.addPartials(roots); err != nil {
+	if err := set.addPartials(absSiteRoot, roots); err != nil {
 		return nil, err
 	}
 	return set, nil
@@ -75,23 +75,20 @@ func Load(siteRoot string, cfg config.SiteConfig) (*Set, error) {
 
 // addPartials parses templates/partials/*.html from each root into every
 // shortcode, so shortcodes can call the same partials as page templates.
-func (s *Set) addPartials(roots []string) error {
+func (s *Set) addPartials(siteRoot string, roots []string) error {
 	for _, root := range roots {
-		matches, err := filepath.Glob(filepath.Join(root, "partials", "*.html"))
+		dir := filepath.Join(root, "partials")
+		files, err := templateEntries(siteRoot, dir)
 		if err != nil {
-			return err
+			return fmt.Errorf("read shortcode partials %q: %w", dir, err)
 		}
-		for _, file := range matches {
-			if err := safepath.RejectSymlink(file); err != nil {
-				return fmt.Errorf("check partial %q: %w", file, err)
-			}
-			data, err := os.ReadFile(file)
+		for _, file := range files {
+			data, err := safepath.ReadFile(siteRoot, file)
 			if err != nil {
 				return fmt.Errorf("read partial %q: %w", file, err)
 			}
 			for name, tmpl := range s.templates {
-				// A template of its own, so text outside a define cannot
-				// replace the shortcode's body.
+				// Parse it under its own name to keep the shortcode body intact.
 				if _, err := tmpl.New("partials/" + filepath.Base(file)).Parse(string(data)); err != nil {
 					return fmt.Errorf("parse partial %q for shortcode %q: %w", file, name, err)
 				}
@@ -101,33 +98,43 @@ func (s *Set) addPartials(roots []string) error {
 	return nil
 }
 
-func (s *Set) loadDir(dir string, funcs template.FuncMap) error {
-	entries, err := os.ReadDir(dir)
+func (s *Set) loadDir(siteRoot, dir string, funcs template.FuncMap) error {
+	files, err := templateEntries(siteRoot, dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return fmt.Errorf("read shortcode directory %q: %w", dir, err)
 	}
-	if err := safepath.RejectSymlink(dir); err != nil {
-		return fmt.Errorf("check shortcode directory %q: %w", dir, err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".html" {
-			continue
-		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("refuse shortcode template symlink %q", filepath.Join(dir, entry.Name()))
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+	for _, file := range files {
+		data, err := safepath.ReadFile(siteRoot, file)
 		if err != nil {
-			return fmt.Errorf("read shortcode template %q: %w", entry.Name(), err)
+			return fmt.Errorf("read shortcode template %q: %w", file, err)
 		}
-		if err := s.add(entry.Name(), string(data), funcs); err != nil {
+		if err := s.add(filepath.Base(file), string(data), funcs); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func templateEntries(siteRoot, dir string) ([]string, error) {
+	root, err := safepath.OpenDirectory(siteRoot, dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".html" {
+			files = append(files, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return files, nil
 }
 
 func (s *Set) add(file, body string, funcs template.FuncMap) error {

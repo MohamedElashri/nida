@@ -49,7 +49,11 @@ func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, emit func(stri
 				return fmt.Errorf("refuse non-regular Sass source %q", filepath.Join(root, name))
 			}
 			rel := path.Join(filepath.ToSlash(entryDir), strings.TrimSuffix(name, filepath.Ext(name))+".css")
-			sources[rel] = filepath.Join(root, name)
+			src := filepath.Join(root, name)
+			if prev, exists := sources[rel]; exists && filepath.Dir(prev) == root {
+				return fmt.Errorf("Sass sources %q and %q produce the same stylesheet %q", prev, src, rel)
+			}
+			sources[rel] = src
 		}
 	}
 	if len(sources) == 0 {

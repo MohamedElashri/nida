@@ -143,6 +143,91 @@ func openRootPath(root, path string) (*os.Root, string, error) {
 	return handle, rel, err
 }
 
+// OpenDirectory opens a directory anchored under root without following links.
+func OpenDirectory(root, path string) (*os.Root, error) {
+	handle, rel, err := openRootPath(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	return openSubdirectory(handle, rel)
+}
+
+// openSubdirectory pins each directory before descending into it. Checking
+// the opened directory's identity closes the window between Lstat and open.
+func openSubdirectory(root *os.Root, rel string) (*os.Root, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("unsafe directory path %q", rel)
+	}
+	current, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	if rel == "." {
+		return current, nil
+	}
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		next, err := openChildDirectory(current, name)
+		_ = current.Close()
+		if err != nil {
+			return nil, err
+		}
+		current = next
+	}
+	return current, nil
+}
+
+func openChildDirectory(root *os.Root, name string) (*os.Root, error) {
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() {
+		return nil, fmt.Errorf("refuse non-directory path %q", name)
+	}
+	child, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	after, err := child.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		_ = child.Close()
+		return nil, fmt.Errorf("directory changed while opening %q", name)
+	}
+	return child, nil
+}
+
+// OpenAt opens a regular file or directory under an already pinned root.
+func OpenAt(root *os.Root, rel string) (*os.File, error) {
+	if !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("unsafe file path %q", rel)
+	}
+	rel = filepath.Clean(rel)
+	parent, err := openSubdirectory(root, filepath.Dir(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	name := filepath.Base(rel)
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.IsDir() && !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("refuse non-regular file %q", rel)
+	}
+	file, err := parent.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil || !os.SameFile(before, after) {
+		_ = file.Close()
+		return nil, fmt.Errorf("file changed while opening %q", rel)
+	}
+	return file, nil
+}
+
 // OpenFile opens a regular source file under root.
 func OpenFile(root, path string) (*os.File, error) {
 	handle, rel, err := openRootPath(root, path)
@@ -150,14 +235,16 @@ func OpenFile(root, path string) (*os.File, error) {
 		return nil, err
 	}
 	defer handle.Close()
-	info, err := handle.Lstat(rel)
+	file, err := OpenAt(handle, rel)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
 		return nil, fmt.Errorf("refuse non-regular file %q", path)
 	}
-	return handle.Open(rel)
+	return file, nil
 }
 
 func ReadFile(root, path string) ([]byte, error) {

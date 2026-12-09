@@ -48,17 +48,21 @@ func buildSiteState(opts commandOptions) (buildResult, error) {
 		return buildResult{}, err
 	}
 
-	state, err := site.Load(opts.siteRoot, cfg)
+	return renderBuildState(opts.siteRoot, cfg, path)
+}
+
+func renderBuildState(siteRoot string, cfg config.SiteConfig, path string) (buildResult, error) {
+	state, err := site.Load(siteRoot, cfg)
 	if err != nil {
 		return buildResult{}, err
 	}
 
-	pages, err := render.RenderSite(opts.siteRoot, cfg, state)
+	pages, err := render.RenderSite(siteRoot, cfg, state)
 	if err != nil {
 		return buildResult{}, err
 	}
 
-	if err := output.ValidateWritePlan(opts.siteRoot, cfg, pages, buildArtifactList(cfg, state.Index)); err != nil {
+	if err := output.ValidateWritePlan(siteRoot, cfg, pages, buildArtifactList(cfg, state.Index)); err != nil {
 		return buildResult{}, err
 	}
 
