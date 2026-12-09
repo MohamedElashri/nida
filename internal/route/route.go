@@ -80,7 +80,7 @@ func ExplicitPage(field, value string) (string, error) {
 		}
 		segments[i] = decoded
 	}
-	return Page(field, strings.Join(segments, "/"))
+	return page(field, strings.Join(segments, "/"))
 }
 
 // EscapePath encodes a decoded route for use in a URL.
@@ -93,7 +93,10 @@ func EscapePath(decoded string) string {
 // that exact file and keeps no trailing slash; any other route gets one
 // and is written as index.html inside it.
 func Page(field, raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	return page(field, strings.TrimSpace(raw))
+}
+
+func page(field, raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("%s must not be empty", field)
 	}
