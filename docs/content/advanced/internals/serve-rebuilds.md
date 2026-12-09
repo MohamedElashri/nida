@@ -37,37 +37,13 @@ Changed paths are passed back to `internal/cli` as site-relative paths.
 
 ## Rebuild Modes
 
-`rebuildMode` chooses one of three modes:
+Static-only changes use `assets-only` when the asset pipeline is disabled. Other changes, including Markdown edits, reload the full site. A content edit can change the routes and links used by pages that were never edited.
 
-- `assets-only`
-- `partial`
-- `full`
-
-Static-only changes use `assets-only`. Markdown content changes use `partial`. Config changes, template changes (including shortcode templates), non-Markdown content changes, and unknown paths use `full`. Theme files, `data/`, `i18n/`, and `archetypes/` fall under unknown paths, so editing them triggers a full rebuild.
-
-## Assets-Only Rebuilds
-
-Assets-only rebuilds call `assets.SyncChanged`. They copy changed static files or remove stale output files for deleted static assets.
-
-This mode does not rerender pages, feeds, sitemap, robots, or search.
-
-## Partial Content Rebuilds
-
-Partial rebuilds are optimized for Markdown page edits.
-
-`buildIncremental` reloads changed Markdown pages with `content.LoadPage`, applies git dates when enabled, loads shortcodes, translations, and the image resolver, rerenders the changed pages' Markdown, merges them into the previous page list, removes deleted pages, rebuilds the site index, and renders the site.
-
-Even though only changed Markdown files are reloaded, rendering still produces a complete next page set. That lets `diffRenderedPages` detect secondary changes such as updated section listings, pagination, previous/next links, and taxonomy pages.
-
-## Full Rebuilds
-
-Full rebuilds reload config, content, Markdown, site index, and rendered pages from scratch. Incremental output writing can still write only changed rendered pages, but the in-memory state is rebuilt fully.
-
-Template and config changes intentionally use full mode because they can affect every page.
+Asset-only rebuilds sync changed static files. Full rebuilds rediscover content, regenerate sections and route lookups, and rerender the site. Serve retains pending file changes until a rebuild succeeds so a later edit can recover a failed batch.
 
 ## Output Updates
 
-After a partial or full rebuild, `writeIncrementalOutputs`:
+After a full rebuild, `writeIncrementalOutputs`:
 
 1. writes changed rendered pages
 2. removes stale rendered routes
@@ -78,9 +54,3 @@ After a partial or full rebuild, `writeIncrementalOutputs`:
 7. recopies page bundle resources
 
 After a successful rebuild, the server sends a livereload event.
-
-## Known Boundaries
-
-Incremental rebuilds reuse existing sections during Markdown page edits. If a section file changes, rebuild mode becomes full because section metadata can affect page rendering, routing, pagination, and template selection.
-
-When adding a new file category, update `rebuildMode` deliberately. The key question is whether the changed file can affect routing, rendered HTML, generated artifacts, or only copied bytes.

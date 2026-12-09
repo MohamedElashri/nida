@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,19 +10,13 @@ import (
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/config"
-	"github.com/MohamedElashri/nida/internal/content"
-	"github.com/MohamedElashri/nida/internal/diagnostics"
 	"github.com/MohamedElashri/nida/internal/feeds"
-	"github.com/MohamedElashri/nida/internal/i18n"
-	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
 	"github.com/MohamedElashri/nida/internal/route"
-	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/searchindex"
-	"github.com/MohamedElashri/nida/internal/shortcodes"
 	"github.com/MohamedElashri/nida/internal/site"
 	"github.com/MohamedElashri/nida/internal/sitemap"
 )
@@ -37,13 +30,7 @@ func rebuildSite(opts commandOptions, previous buildResult, changedPaths []strin
 		return previous, mode, nil
 	}
 
-	var next buildResult
-	var err error
-	if mode == "partial" {
-		next, err = buildIncremental(opts, previous, changedPaths)
-	} else {
-		next, err = buildSiteState(opts)
-	}
+	next, err := buildSiteState(opts)
 	if err != nil {
 		return buildResult{}, mode, err
 	}
@@ -110,127 +97,6 @@ func buildArtifactList(cfg config.SiteConfig, index site.SiteIndex) []output.Art
 		}
 	}
 	return artifacts
-}
-
-func buildIncremental(opts commandOptions, previous buildResult, changedPaths []string) (buildResult, error) {
-	cfg, path, err := loadCommandConfig(opts)
-	if err != nil {
-		return buildResult{}, err
-	}
-
-	absSiteRoot, err := filepath.Abs(opts.siteRoot)
-	if err != nil {
-		return buildResult{}, err
-	}
-	contentRoot, err := safepath.Join(absSiteRoot, cfg.ContentDir)
-	if err != nil {
-		return buildResult{}, err
-	}
-	contentPrefix := filepath.ToSlash(cfg.ContentDir + "/")
-
-	pathLookup := site.BuildPathLookup(previous.state.Pages, previous.state.Sections, cfg)
-	codes, err := shortcodes.Load(opts.siteRoot, cfg)
-	if err != nil {
-		return buildResult{}, err
-	}
-	tr, err := i18n.Load(opts.siteRoot, cfg)
-	if err != nil {
-		return buildResult{}, err
-	}
-	env := markdown.Env{Lookup: pathLookup, Shortcodes: codes, Images: site.NewImages(opts.siteRoot, cfg), Translate: tr.Lookup}
-
-	changedByRelPath := make(map[string]content.Page)
-	removedByRelPath := make(map[string]bool)
-
-	for _, p := range changedPaths {
-		normalized := filepath.ToSlash(strings.TrimSpace(p))
-		if !strings.HasPrefix(normalized, contentPrefix) {
-			continue
-		}
-		if !strings.HasSuffix(normalized, ".md") {
-			continue
-		}
-
-		relPath := strings.TrimPrefix(normalized, contentPrefix)
-		fullPath, err := safepath.Join(contentRoot, relPath)
-		if err != nil {
-			return buildResult{}, err
-		}
-
-		if err := safepath.EnsureNoSymlinkPath(absSiteRoot, fullPath); err != nil {
-			return buildResult{}, err
-		}
-		info, statErr := os.Lstat(fullPath)
-		if statErr != nil {
-			if os.IsNotExist(statErr) {
-				removedByRelPath[relPath] = true
-				continue
-			}
-			return buildResult{}, statErr
-		}
-		if info.IsDir() {
-			continue
-		}
-
-		page, loadErr := content.LoadPage(contentRoot, fullPath, cfg)
-		if loadErr != nil {
-			return buildResult{}, loadErr
-		}
-		if cfg.UpdatedFromGit {
-			single := []content.Page{page}
-			content.ApplyGitDates(contentRoot, single)
-			page = single[0]
-		}
-
-		pages, err := markdown.RenderPages([]content.Page{page}, cfg, env)
-		if err != nil {
-			return buildResult{}, err
-		}
-		page = pages[0]
-
-		changedByRelPath[page.RelativePath] = page
-	}
-
-	merged := make([]content.Page, 0, len(previous.state.Pages))
-	for _, prevPage := range previous.state.Pages {
-		if removedByRelPath[prevPage.RelativePath] {
-			continue
-		}
-		if updated, ok := changedByRelPath[prevPage.RelativePath]; ok {
-			merged = append(merged, updated)
-			delete(changedByRelPath, prevPage.RelativePath)
-		} else {
-			merged = append(merged, prevPage)
-		}
-	}
-	for _, page := range changedByRelPath {
-		merged = append(merged, page)
-	}
-
-	if cfg.Diagnostics.Enabled {
-		nextLookup := site.BuildPathLookup(merged, previous.state.Sections, cfg)
-		if err := diagnostics.Check(opts.siteRoot, cfg, merged, previous.state.Sections, nextLookup); err != nil {
-			return buildResult{}, err
-		}
-	}
-
-	index, sortedPages, err := site.BuildIndex(merged, previous.state.Sections, cfg)
-	if err != nil {
-		return buildResult{}, err
-	}
-
-	newState := site.State{Pages: sortedPages, Sections: previous.state.Sections, Index: index}
-
-	pages, err := render.RenderSite(opts.siteRoot, cfg, newState)
-	if err != nil {
-		return buildResult{}, err
-	}
-
-	if err := output.ValidateWritePlan(opts.siteRoot, cfg, pages, buildArtifactList(cfg, index)); err != nil {
-		return buildResult{}, err
-	}
-
-	return buildResult{cfg: cfg, path: path, state: newState, pages: pages}, nil
 }
 
 func writeIncrementalOutputs(opts commandOptions, previous, next buildResult, changedPaths []string, mode string) error {
@@ -357,55 +223,16 @@ func bundledFiles(pages []render.Page) ([]feeds.Output, error) {
 }
 
 func rebuildMode(cfg config.SiteConfig, changedPaths []string) string {
-	staticPrefix := filepath.ToSlash(strings.Trim(cfg.StaticDir, "/"))
-	if staticPrefix != "" {
-		staticPrefix += "/"
-	}
-	contentPrefix := filepath.ToSlash(strings.Trim(cfg.ContentDir, "/")) + "/"
-	templatePrefix := filepath.ToSlash(strings.Trim(cfg.TemplateDir, "/")) + "/"
-	configName := filepath.Base(config.DefaultConfigName)
-
-	needsFull := false
-	needsPartial := false
-	needsAssets := false
-
-	for _, changedPath := range changedPaths {
-		path := filepath.ToSlash(strings.TrimSpace(changedPath))
-		switch {
-		case path == configName || strings.HasSuffix(path, "/"+configName):
-			needsFull = true
-		case strings.HasPrefix(path, templatePrefix):
-			needsFull = true
-		case staticPrefix != "" && strings.HasPrefix(path, staticPrefix):
-			// The pipeline compiles, minifies, and fingerprints static
-			// files and rewrites pages to match, so only a build updates
-			// them.
-			if cfg.Pipeline.Active() {
-				needsFull = true
-			} else {
-				needsAssets = true
-			}
-		case strings.HasPrefix(path, contentPrefix):
-			if !strings.HasSuffix(path, ".md") {
-				needsFull = true
-			} else {
-				needsPartial = true
-			}
-		default:
-			needsFull = true
-		}
-	}
-
-	if needsFull {
+	if cfg.Pipeline.Active() || len(changedPaths) == 0 {
 		return "full"
 	}
-	if needsPartial {
-		return "partial"
+	staticPrefix := filepath.ToSlash(cfg.StaticDir) + "/"
+	for _, path := range changedPaths {
+		if !strings.HasPrefix(filepath.ToSlash(path), staticPrefix) {
+			return "full"
+		}
 	}
-	if needsAssets {
-		return "assets-only"
-	}
-	return "partial"
+	return "assets-only"
 }
 
 func diffRenderedPages(previous, next []render.Page) ([]render.Page, []string) {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -335,6 +336,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d routes=%d rendered=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), current.path, current.cfg.Drafts, current.cfg.Server.Host, current.cfg.Server.Port, len(current.state.Index.RouteRegistry), len(current.pages), stdoutColors.highlight(instance.Address))
 
 	var rebuildMu sync.Mutex
+	pending := make(map[string]bool)
 	go func() {
 		err := watcher.Run(ctx, watcher.Options{
 			SiteRoot:  opts.siteRoot,
@@ -344,7 +346,15 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 				defer rebuildMu.Unlock()
 
 				_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
-				next, mode, buildErr := rebuildSite(opts, current, paths)
+				for _, path := range paths {
+					pending[path] = true
+				}
+				changed := make([]string, 0, len(pending))
+				for path := range pending {
+					changed = append(changed, path)
+				}
+				slices.Sort(changed)
+				next, mode, buildErr := rebuildSite(opts, current, changed)
 				if buildErr != nil {
 					_, _ = fmt.Fprintf(stderr, "%s rebuild failed: %v\n", stderrColors.error("error:"), buildErr)
 					return
@@ -352,6 +362,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 				if next.cfg.Server.Host != current.cfg.Server.Host || next.cfg.Server.Port != current.cfg.Server.Port || config.BasePath(next.cfg.BaseURL) != config.BasePath(current.cfg.BaseURL) {
 					_, _ = fmt.Fprintf(stdout, "%s %s config changed server address to %s; restart required to apply\n", stdoutColors.command("nida serve:"), stdoutColors.warning("warning:"), stdoutColors.highlight(fmt.Sprintf("%s:%d", next.cfg.Server.Host, next.cfg.Server.Port)))
 				}
+				clear(pending)
 				current = next
 				instance.Reload()
 				_, _ = fmt.Fprintf(stdout, "%s %s mode=%s pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), stdoutColors.highlight(mode), len(current.state.Index.AllPages), len(current.state.Index.RouteRegistry), len(current.pages))
