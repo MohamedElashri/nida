@@ -222,7 +222,7 @@ func TestScaleImageOpaqueFastPathMatchesCatmullRom(t *testing.T) {
 	}
 	want := image.NewRGBA(image.Rect(0, 0, 5, 4))
 	draw.CatmullRom.Scale(want, want.Bounds(), src, src.Bounds(), draw.Over, nil)
-	got := scaleImage(opaqueFastPath(src), 5, 4, draw.CatmullRom).(*image.RGBA)
+	got := scaleImage(prepareResizeSource(src), 5, 4, draw.CatmullRom).(*image.RGBA)
 	if !bytes.Equal(got.Pix, want.Pix) {
 		t.Fatal("opaque fast path changed the resized pixels")
 	}

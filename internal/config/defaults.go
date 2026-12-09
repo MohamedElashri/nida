@@ -57,8 +57,9 @@ func DefaultSiteConfig() SiteConfig {
 			MinifyCSS:   false,
 			MinifyJS:    false,
 			Images: ImageConfig{
-				ResizeFilter:   ImageFilterCatmullRom,
-				PNGCompression: PNGCompressionDefault,
+				ResizeFilter:   ImageFilterApproxBilinear,
+				PNGCompression: PNGCompressionFast,
+				ReferencedOnly: true,
 				Enabled:        false,
 				Widths:         []int{480, 768, 1200},
 				Quality:        85,

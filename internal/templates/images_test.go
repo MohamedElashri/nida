@@ -69,9 +69,9 @@ func TestTemplateImageEmitsOnlyOnceAndIgnoresBuildOutputs(t *testing.T) {
 		t.Fatalf("expected one derivative, got %d", emissions)
 	}
 
-	cfg.Pipeline.Images.PNGCompression = config.PNGCompressionFast
-	faster := resizeImageFunc(root, cfg, nil)
-	changed, err := faster("photo.png", 2, 2, "png")
+	cfg.Pipeline.Images.PNGCompression = config.PNGCompressionDefault
+	standard := resizeImageFunc(root, cfg, nil)
+	changed, err := standard("photo.png", 2, 2, "png")
 	if err != nil || changed == first || !strings.HasPrefix(changed, "/processed_images/photo.") {
 		t.Fatalf("new PNG compression did not change derivative URL: %q, %v", changed, err)
 	}

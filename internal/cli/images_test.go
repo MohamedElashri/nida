@@ -47,7 +47,6 @@ func TestBuildPublishesOnlyReferencedVariants(t *testing.T) {
 fingerprint = true
 [pipeline.images]
 enabled = true
-referenced_only = true
 widths = [2, 3]
 [pipeline.images.presets.content]
 widths = [2]
@@ -92,11 +91,20 @@ widths = [2]
 		t.Fatalf("unreferenced bundle variant exists: %v", err)
 	}
 	write("templates/index.html", []byte(`{{ define "index" }}<img src="/img/card.png">{{ end }}`))
-	if _, err := rebuildSite(opts, previous); err != nil {
+	current, err := rebuildSite(opts, previous)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "public", hashed)); !os.IsNotExist(err) {
 		t.Fatalf("removed image reference left a derivative in the output: %v", err)
 	}
 	read("public/posts/bundle/chart.2w.png")
+
+	config = bytes.Replace(config, []byte("[pipeline.images]"), []byte("[pipeline.images]\nreferenced_only = false"), 1)
+	write("config.toml", config)
+	if _, err := rebuildSite(opts, current); err != nil {
+		t.Fatal(err)
+	}
+	read("public/posts/bundle/chart.3w.png")
+	read("public/" + hashed)
 }

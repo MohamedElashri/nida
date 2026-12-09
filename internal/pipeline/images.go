@@ -26,18 +26,30 @@ const (
 	MaxImageBytes     = 50 << 20
 )
 
-func opaqueFastPath(src image.Image) image.Image {
-	if opaque, ok := src.(*image.NRGBA); ok && opaque.Opaque() {
-		// With full alpha the layouts and pixel values are identical. Use
-		// the premultiplied fast path without copying the input pixels.
-		return &image.RGBA{Pix: opaque.Pix, Stride: opaque.Stride, Rect: opaque.Rect}
-	}
-	return src
+type resizeSource struct {
+	image.Image
+	op draw.Op
 }
 
-func scaleImage(src image.Image, width, height int, filter draw.Interpolator) image.Image {
+func prepareResizeSource(src image.Image) resizeSource {
+	switch img := src.(type) {
+	case *image.NRGBA:
+		if img.Opaque() {
+			// With full alpha the layouts and pixel values are identical.
+			// Share the pixels with the premultiplied fast path.
+			return resizeSource{&image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}, draw.Src}
+		}
+	case *image.RGBA:
+		if img.Opaque() {
+			return resizeSource{img, draw.Src}
+		}
+	}
+	return resizeSource{src, draw.Over}
+}
+
+func scaleImage(src resizeSource, width, height int, filter draw.Interpolator) image.Image {
 	resized := image.NewRGBA(image.Rect(0, 0, width, height))
-	filter.Scale(resized, resized.Bounds(), src, src.Bounds(), draw.Over, nil)
+	filter.Scale(resized, resized.Bounds(), src.Image, src.Bounds(), src.op, nil)
 	return resized
 }
 
@@ -50,21 +62,24 @@ type ImageEncoder struct {
 }
 
 func NewImageEncoder(cfg config.ImageConfig) ImageEncoder {
-	encoder := ImageEncoder{filter: draw.CatmullRom, quality: cfg.Quality}
+	encoder := ImageEncoder{quality: cfg.Quality, png: png.BestSpeed}
 	switch cfg.ResizeFilter {
+	case config.ImageFilterCatmullRom:
+		encoder.filter = draw.CatmullRom
 	case config.ImageFilterBilinear:
-		encoder.filterName, encoder.filter = cfg.ResizeFilter, draw.BiLinear
-	case config.ImageFilterApproxBilinear:
-		encoder.filterName, encoder.filter = cfg.ResizeFilter, draw.ApproxBiLinear
+		encoder.filterName, encoder.filter = config.ImageFilterBilinear, draw.BiLinear
+	default:
+		encoder.filterName, encoder.filter = config.ImageFilterApproxBilinear, draw.ApproxBiLinear
 	}
-	if cfg.PNGCompression == config.PNGCompressionFast {
-		encoder.png = png.BestSpeed
+	if cfg.PNGCompression == config.PNGCompressionDefault {
+		encoder.png = png.DefaultCompression
 	}
 	return encoder
 }
 
 // CacheSuffix identifies settings that change the bytes with the same source,
-// dimensions and JPEG quality. The default retains existing cache keys and URLs.
+// dimensions and JPEG quality. Catmull-Rom with standard PNG compression
+// retains the original cache keys and URLs.
 func (e ImageEncoder) CacheSuffix(format string) string {
 	suffix := ""
 	if e.filterName != "" {
@@ -80,7 +95,14 @@ func (e ImageEncoder) Resize(ctx context.Context, w io.Writer, src image.Image, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	resized := scaleImage(opaqueFastPath(src), width, height, e.filter)
+	return e.resize(ctx, w, prepareResizeSource(src), width, height, format)
+}
+
+func (e ImageEncoder) resize(ctx context.Context, w io.Writer, src resizeSource, width, height int, format string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	resized := scaleImage(src, width, height, e.filter)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

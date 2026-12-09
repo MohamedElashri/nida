@@ -15,7 +15,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
-// ImageBatch schedules independent single-variant images together. Its
+// ImageBatch schedules independent images together when their work fits. Its
 // caller owns the batch and the output plan. Workers only resize and encode.
 type ImageBatch struct {
 	opts    EmitOptions
@@ -112,8 +112,10 @@ func (b *ImageBatch) add(data []byte, rel, source string, strict, planOnly bool,
 		}
 	}
 	job.header = header
-	// Keep width-level parallelism for sources that have several variants.
-	if planOnly || len(job.widths) != 1 {
+	// Plan-only jobs decode without resampling. The approximate filter
+	// also fits several sources in memory. Keep width parallelism for
+	// jobs that need to run an expensive kernel filter at several widths.
+	if !planOnly && b.encoder.filterName != config.ImageFilterApproxBilinear && len(job.widths) != 1 {
 		if err := b.Flush(); err != nil {
 			return err
 		}
@@ -140,9 +142,18 @@ func (b *ImageBatch) add(data []byte, rel, source string, strict, planOnly bool,
 // resize intermediate, and space to retain the encoded result until emission.
 func (j imageJob) estimatedMemory(encoder ImageEncoder) int64 {
 	width, height := int64(j.header.Width), int64(j.header.Height)
-	target := int64(j.widths[0])
-	return int64(cap(j.data)) + 8*width*height +
-		encoder.scratchBytes(j.header.Width, j.header.Height, int(target)) + 8*target*max(1, height*target/width)
+	memory := int64(cap(j.data)) + 8*width*height
+	if j.planOnly {
+		return memory
+	}
+	for _, target := range j.widths {
+		targetWidth := int64(target)
+		memory += 8 * targetWidth * max(1, height*targetWidth/width)
+	}
+	if len(j.widths) > 0 {
+		memory += encoder.scratchBytes(j.header.Width, j.header.Height, j.widths[len(j.widths)-1])
+	}
+	return memory
 }
 
 // Flush waits for all admitted jobs and publishes results in source order.
@@ -156,26 +167,35 @@ func (b *ImageBatch) Flush() error {
 		return b.runOne(jobs[0])
 	}
 	ctx := b.opts.ctx()
-	variants, err := parallel.Map(jobs, func(job imageJob) (imageVariant, error) {
-		var out imageVariant
+	type imageResult struct {
+		variants []imageVariant
+		decoded  bool
+	}
+	results, err := parallel.Map(jobs, func(job imageJob) (imageResult, error) {
+		var variants []imageVariant
 		err := job.run(ctx, b.encoder, 1, func(v imageVariant) error {
-			out = v
+			variants = append(variants, v)
 			return nil
 		})
 		if errors.Is(err, errInvalidBundleImage) {
-			err = nil
+			return imageResult{}, nil
 		}
-		return out, err
+		return imageResult{variants: variants, decoded: true}, err
 	})
 	if err != nil {
 		return err
 	}
-	for i, variant := range variants {
-		if variant.width == 0 {
+	for i, result := range results {
+		if !result.decoded {
 			continue
 		}
 		if err := b.publish(jobs[i], func(write func(imageVariant) error) error {
-			return write(variant)
+			for _, variant := range result.variants {
+				if err := write(variant); err != nil {
+					return err
+				}
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -256,11 +276,14 @@ func (j imageJob) run(ctx context.Context, encoder ImageEncoder, workers int, wr
 		}
 		return nil
 	}
-	src = opaqueFastPath(src)
+	if len(j.widths) == 0 {
+		return nil
+	}
+	prepared := prepareResizeSource(src)
 	resize := func(width int) (imageVariant, error) {
 		height := max(1, j.header.Height*width/j.header.Width)
 		var out bytes.Buffer
-		if err := encoder.Resize(ctx, &out, src, width, height, format); err != nil {
+		if err := encoder.resize(ctx, &out, prepared, width, height, format); err != nil {
 			return imageVariant{}, err
 		}
 		return imageVariant{width: width, data: out.Bytes()}, nil

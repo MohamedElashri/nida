@@ -20,6 +20,8 @@ func TestImageEncodingSettingsAffectCacheAndPNG(t *testing.T) {
 		}
 	}
 	settings := config.DefaultSiteConfig().Pipeline.Images
+	settings.ResizeFilter = config.ImageFilterCatmullRom
+	settings.PNGCompression = config.PNGCompressionDefault
 	standard := NewImageEncoder(settings)
 	settings.PNGCompression = config.PNGCompressionFast
 	fastPNG := NewImageEncoder(settings)

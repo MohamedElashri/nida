@@ -1248,6 +1248,11 @@ func TestBuildReusesImageVariantsAcrossRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	template := filepath.Join(root, "templates", "index.html")
+	if err := os.WriteFile(template, []byte(`{{ define "index" }}<img src="/preview.2w.png">{{ end }}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	state := filepath.Join(root, ".nida-build-public")
 	cache := filepath.Join(state, "image-variants")
 	if code := run(stdout, stderr, []string{"check", root}); code != 0 {

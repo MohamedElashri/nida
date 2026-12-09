@@ -50,6 +50,10 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.Server.Port != 1702 {
 		t.Fatalf("expected default port 1702, got %d", cfg.Server.Port)
 	}
+	images := cfg.Pipeline.Images
+	if images.Enabled || !images.ReferencedOnly || images.ResizeFilter != ImageFilterApproxBilinear || images.PNGCompression != PNGCompressionFast {
+		t.Fatalf("unexpected default image settings: %+v", images)
+	}
 }
 
 func TestLoadNormalizesValues(t *testing.T) {
