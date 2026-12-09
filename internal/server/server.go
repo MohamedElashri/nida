@@ -211,17 +211,17 @@ func isHTMLResponse(res *http.Response, body []byte) bool {
 
 func injectReloadSnippet(body []byte, basePath string) []byte {
 	snippet := []byte(`<script src="` + basePath + `/_nida/livereload.js"></script>`)
-	lower := strings.ToLower(string(body))
-	index := strings.LastIndex(lower, "</body>")
-	if index == -1 {
-		return append(body, snippet...)
+	closingTag := []byte("</body>")
+	for index := bytes.LastIndexByte(body, '<'); index >= 0; index = bytes.LastIndexByte(body[:index], '<') {
+		if len(body)-index < len(closingTag) || !bytes.EqualFold(body[index:index+len(closingTag)], closingTag) {
+			continue
+		}
+		out := make([]byte, 0, len(body)+len(snippet))
+		out = append(out, body[:index]...)
+		out = append(out, snippet...)
+		return append(out, body[index:]...)
 	}
-
-	out := make([]byte, 0, len(body)+len(snippet))
-	out = append(out, body[:index]...)
-	out = append(out, snippet...)
-	out = append(out, body[index:]...)
-	return out
+	return append(body, snippet...)
 }
 
 func liveReloadScriptHandler(basePath string) http.HandlerFunc {
