@@ -321,7 +321,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, outputDir); err != nil {
 		return writeCommandError(stderr, fmt.Errorf("check output dir: %w", err))
 	}
-	instance, err := server.Start(ctx, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
+	instance, err := server.Start(ctx, absSiteRoot, outputDir, current.cfg.Server.Host, current.cfg.Server.Port, current.cfg.Server.Livereload, config.BasePath(current.cfg.BaseURL))
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}

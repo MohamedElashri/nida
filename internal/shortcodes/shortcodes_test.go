@@ -130,3 +130,20 @@ func TestShortcodesCanUsePartials(t *testing.T) {
 		t.Fatalf("expected partial output, got %s", got)
 	}
 }
+
+func TestLoadRejectsLinkedPartialDirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "templates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	partials := filepath.Join(root, "example-partials")
+	if err := os.Mkdir(partials, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(partials, filepath.Join(root, "templates", "partials")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Load(root, config.DefaultSiteConfig()); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected a linked template directory to be rejected, got %v", err)
+	}
+}
