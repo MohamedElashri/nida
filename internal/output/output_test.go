@@ -3,6 +3,7 @@ package output
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MohamedElashri/nida/internal/config"
@@ -261,5 +262,17 @@ func assertFile(t *testing.T, path string, want string) {
 	}
 	if string(got) != want {
 		t.Fatalf("unexpected content for %q: want %q got %q", path, want, string(got))
+	}
+}
+
+func TestPlanRejectsCaseAliasedFilesAndDirectories(t *testing.T) {
+	for _, test := range [][2]string{{"Guide/index.html", "guide/index.html"}, {"Guide/first.html", "guide/second.html"}, {"Guide", "guide/index.html"}} {
+		plan := NewPlan(nil)
+		if err := plan.Emit(test[0], "first", strings.NewReader("a")); err != nil {
+			t.Fatal(err)
+		}
+		if err := plan.Emit(test[1], "second", strings.NewReader("b")); err == nil {
+			t.Errorf("accepted case-aliased output paths %q and %q", test[0], test[1])
+		}
 	}
 }

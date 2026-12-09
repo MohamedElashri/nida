@@ -12,16 +12,21 @@ import (
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
+type planEntry struct {
+	path   string
+	source string
+}
+
 // Plan records ownership of every output file. With a staging directory it
 // also writes files there. A nil staging directory only records destinations.
 type Plan struct {
 	stage *os.Root
-	files map[string]string
-	dirs  map[string]string
+	files map[string]planEntry
+	dirs  map[string]planEntry
 }
 
 func NewPlan(stage *os.Root) *Plan {
-	return &Plan{stage: stage, files: map[string]string{}, dirs: map[string]string{}}
+	return &Plan{stage: stage, files: map[string]planEntry{}, dirs: map[string]planEntry{}}
 }
 
 func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan, error) {
@@ -41,8 +46,9 @@ func (p *Plan) Page(page render.Page) error {
 
 // HasFile reports whether this output path is registered as a file.
 func (p *Plan) HasFile(relativePath string) bool {
-	_, ok := p.files[filepath.FromSlash(relativePath)]
-	return ok
+	path := filepath.FromSlash(relativePath)
+	entry, ok := p.files[outputPathKey(path)]
+	return ok && entry.path == path
 }
 
 func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
@@ -50,22 +56,28 @@ func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 		return err
 	}
 	path := filepath.Clean(filepath.FromSlash(relativePath))
-	if owner, ok := p.files[path]; ok {
-		return fmt.Errorf("output %q from %s would overwrite %s", path, source, owner)
+	key := outputPathKey(path)
+	if owner, ok := p.files[key]; ok {
+		return fmt.Errorf("output %q from %s would overwrite %s", path, source, owner.source)
 	}
-	if owner, ok := p.dirs[path]; ok {
-		return fmt.Errorf("output %q from %s conflicts with a directory required by %s", path, source, owner)
+	if owner, ok := p.dirs[key]; ok {
+		return fmt.Errorf("output %q from %s conflicts with a directory required by %s", path, source, owner.source)
 	}
 	parent := filepath.Dir(path)
 	for dir := parent; dir != "."; dir = filepath.Dir(dir) {
-		if owner, ok := p.files[dir]; ok {
-			return fmt.Errorf("output %q from %s requires %q to be a directory, but %s writes it as a file", path, source, dir, owner)
+		dirKey := outputPathKey(dir)
+		if owner, ok := p.files[dirKey]; ok {
+			return fmt.Errorf("output %q from %s requires %q to be a directory, but %s writes it as a file", path, source, dir, owner.source)
 		}
-		if _, ok := p.dirs[dir]; !ok {
-			p.dirs[dir] = source
+		if owner, ok := p.dirs[dirKey]; ok {
+			if owner.path != dir {
+				return fmt.Errorf("output %q from %s requires directory %q, which conflicts with %q required by %s", path, source, dir, owner.path, owner.source)
+			}
+			continue
 		}
+		p.dirs[dirKey] = planEntry{path: dir, source: source}
 	}
-	p.files[path] = source
+	p.files[key] = planEntry{path: path, source: source}
 	if p.stage == nil {
 		return nil
 	}
@@ -82,4 +94,10 @@ func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 		return err
 	}
 	return closeErr
+}
+
+// Use portable output names even when the current build runs on a
+// case-sensitive filesystem.
+func outputPathKey(name string) string {
+	return strings.ToLower(name)
 }
