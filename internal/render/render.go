@@ -18,7 +18,11 @@ import (
 )
 
 func RenderSite(siteRoot string, cfg config.SiteConfig, state site.State) ([]Page, error) {
-	set, err := templates.Load(siteRoot, cfg)
+	return RenderSiteWithImages(siteRoot, cfg, state, nil)
+}
+
+func RenderSiteWithImages(siteRoot string, cfg config.SiteConfig, state site.State, images *templates.ImageOutputs) ([]Page, error) {
+	set, err := templates.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return nil, err
 	}

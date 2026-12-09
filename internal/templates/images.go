@@ -1,11 +1,13 @@
 package templates
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"image"
-	"os"
+	"io"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,121 +15,138 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"github.com/MohamedElashri/nida/internal/themes"
 )
 
-var resizeMu sync.Mutex
+// ImageOutputs publishes unique template derivatives through the output
+// plan during rendering. It retains names without retaining encoded images.
+type ImageOutputs struct {
+	mu       sync.Mutex
+	requests map[imageRequest]string
+	emitted  map[string]bool
+	emit     pipeline.EmitFile
+}
 
-func resizeImageFunc(siteRoot string, cfg config.SiteConfig) func(string, int, int, string) string {
-	absSiteRoot, err := filepath.Abs(siteRoot)
+type imageRequest struct {
+	path, format  string
+	width, height int
+}
+
+func NewImageOutputs(emit pipeline.EmitFile) *ImageOutputs {
+	return &ImageOutputs{emit: emit, requests: make(map[imageRequest]string), emitted: make(map[string]bool)}
+}
+
+func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutputs) func(string, int, int, string) (string, error) {
+	if outputs == nil {
+		outputs = NewImageOutputs(nil)
+	}
+	absRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
-		absSiteRoot = siteRoot
+		absRoot = siteRoot
 	}
 	basePath := config.BasePath(cfg.BaseURL)
-	return func(srcPath string, width, height int, format string) string {
-		return joinBasePath(basePath, resizeImage(absSiteRoot, cfg, srcPath, width, height, format))
+	outputDir := filepath.Join(absRoot, cfg.OutputDir)
+	publicationDir := safepath.PublicationStatePath(outputDir)
+	roots := sync.OnceValue(func() []string {
+		roots := []string{absRoot, filepath.Join(absRoot, cfg.StaticDir)}
+		themeRoots, _ := themes.Dirs(absRoot, cfg, "static")
+		for i := len(themeRoots) - 1; i >= 0; i-- {
+			roots = append(roots, themeRoots[i])
+		}
+		return append(roots, filepath.Join(absRoot, cfg.ContentDir))
+	})
+
+	return func(src string, width, height int, format string) (string, error) {
+		req := imageRequest{path: strings.TrimPrefix(src, "/"), width: width, height: height, format: format}
+		if !pipeline.ValidDimensions(width, height) {
+			return joinBasePath(basePath, "/"+req.path), nil
+		}
+		outputs.mu.Lock()
+		defer outputs.mu.Unlock()
+		rel, ok := outputs.requests[req]
+		if !ok {
+			var err error
+			rel, err = outputs.resize(absRoot, roots(), outputDir, publicationDir, req, cfg.Pipeline.Images.Quality)
+			if err != nil {
+				return "", err
+			}
+			outputs.requests[req] = rel
+		}
+		return joinBasePath(basePath, "/"+rel), nil
 	}
 }
 
-// resizeImage returns the site-relative URL of the resized image, or of
-// the source when it cannot be resized.
-func resizeImage(absSiteRoot string, cfg config.SiteConfig, srcPath string, width, height int, format string) string {
-	// Pages render concurrently and may resize the same image; the lock
-	// keeps two writers from producing the same output file at once.
-	resizeMu.Lock()
-	defer resizeMu.Unlock()
-	if !pipeline.ValidDimensions(width, height) {
-		return "/" + strings.TrimPrefix(srcPath, "/")
+func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publicationDir string, req imageRequest, quality int) (string, error) {
+	data := readImageSource(root, roots, outputDir, publicationDir, req.path)
+	header, sourceFormat, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || !pipeline.ValidDimensions(header.Width, header.Height) {
+		return req.path, nil
 	}
 
-	candidateRoots := []string{
-		absSiteRoot,
-		filepath.Join(absSiteRoot, cfg.StaticDir),
-		filepath.Join(absSiteRoot, cfg.ContentDir),
+	ext, encoding := imageFormats(req.format, sourceFormat)
+	hash := sha256.New()
+	_, _ = fmt.Fprintf(hash, "nida-resize-v1/%d/%d/%s/%d\x00", req.width, req.height, encoding, quality)
+	_, _ = hash.Write(data)
+	basename := path.Base(req.path)
+	name := strings.TrimSuffix(basename, path.Ext(basename)) + "." + hex.EncodeToString(hash.Sum(nil)[:16]) + ext
+	rel := path.Join("processed_images", name)
+	if outputs.emitted[rel] {
+		return rel, nil
 	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return req.path, nil
+	}
+	if outputs.emit != nil {
+		var out bytes.Buffer
+		if err := pipeline.Encode(&out, pipeline.ScaleImage(src, req.width, req.height), encoding, quality); err != nil {
+			return "", fmt.Errorf("resize image %q: %w", req.path, err)
+		}
+		if err := outputs.emit(rel, fmt.Sprintf("template image derivative from %q", req.path), &out); err != nil {
+			return "", err
+		}
+	}
+	outputs.emitted[rel] = true
+	return rel, nil
+}
 
-	var sourceFile string
-	for _, root := range candidateRoots {
-		c, err := safepath.Join(root, srcPath)
+func readImageSource(siteRoot string, roots []string, outputDir, publicationDir, rel string) []byte {
+	for _, root := range roots {
+		candidate, err := safepath.Join(root, rel)
+		if err != nil || withinImageRoot(outputDir, candidate) || withinImageRoot(publicationDir, candidate) {
+			continue
+		}
+		file, err := safepath.OpenFile(siteRoot, candidate)
 		if err != nil {
 			continue
 		}
-		if err := safepath.EnsureNoSymlinkPath(absSiteRoot, c); err != nil {
-			continue
+		data, err := io.ReadAll(io.LimitReader(file, pipeline.MaxImageBytes+1))
+		_ = file.Close()
+		if err == nil && len(data) <= pipeline.MaxImageBytes {
+			return data
 		}
-		if err := safepath.RejectSymlink(c); err == nil {
-			sourceFile = c
-			break
+		return nil
+	}
+	return nil
+}
+
+func withinImageRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	return err == nil && !safepath.Escapes(rel)
+}
+
+func imageFormats(requested, source string) (extension, encoding string) {
+	format := strings.ToLower(strings.TrimPrefix(requested, "."))
+	if format == "" {
+		format = source
+	}
+	switch format {
+	case "png", "gif":
+		return "." + format, format
+	case "jpeg":
+		if requested != "" {
+			return ".jpeg", "jpeg"
 		}
 	}
-	if sourceFile == "" {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-
-	// Compute output filename
-	hashInput := fmt.Sprintf("%s|%d|%d|%s", srcPath, width, height, format)
-	hash := sha256.Sum256([]byte(hashInput))
-	hashStr := hex.EncodeToString(hash[:])[:16]
-
-	ext := strings.ToLower(format)
-	if ext == "" {
-		ext = filepath.Ext(sourceFile)
-		if ext == "" {
-			ext = ".jpg"
-		}
-	} else if !strings.HasPrefix(ext, ".") {
-		ext = "." + ext
-	}
-
-	if ext != ".png" && ext != ".gif" && ext != ".jpeg" {
-		ext = ".jpg"
-	}
-	baseName := strings.TrimSuffix(filepath.Base(sourceFile), filepath.Ext(sourceFile))
-	outName := fmt.Sprintf("%s.%s%s", baseName, hashStr, ext)
-	outDir := filepath.Join(absSiteRoot, cfg.StaticDir, "processed_images")
-	outPath := filepath.Join(outDir, outName)
-	outURL := "/processed_images/" + filepath.ToSlash(outName)
-	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, outPath); err != nil {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-
-	// If already processed, return existing URL
-	if _, err := os.Stat(outPath); err == nil {
-		return outURL
-	}
-
-	// Open and decode source image
-	f, err := os.Open(sourceFile)
-	if err != nil {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-	defer func() { _ = f.Close() }()
-
-	if info, err := f.Stat(); err != nil || info.Size() > pipeline.MaxImageBytes {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-	header, _, err := image.DecodeConfig(f)
-	if err != nil || !pipeline.ValidDimensions(header.Width, header.Height) {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-	if _, err := f.Seek(0, 0); err != nil {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-
-	srcImg, _, err := image.Decode(f)
-	if err != nil {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-
-	encoding := "jpeg"
-	switch ext {
-	case ".png":
-		encoding = "png"
-	case ".gif":
-		encoding = "gif"
-	}
-	if err := pipeline.EncodeImage(outPath, pipeline.ScaleImage(srcImg, width, height), encoding, cfg.Pipeline.Images.Quality); err != nil {
-		return "/" + strings.TrimPrefix(srcPath, "/")
-	}
-
-	return outURL
+	return ".jpg", "jpeg"
 }

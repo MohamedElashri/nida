@@ -239,7 +239,7 @@ func funcMap(siteRoot string, cfgs ...config.SiteConfig) template.FuncMap {
 	if len(cfgs) > 0 {
 		cfg = cfgs[0]
 	}
-	return funcMapWith(siteRoot, cfg, i18n.Translations{})
+	return funcMapWith(siteRoot, cfg, i18n.Translations{}, nil)
 }
 
 func TestImageSrcsetSkipsWidthsWiderThanTheOriginal(t *testing.T) {

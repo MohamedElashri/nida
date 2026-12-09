@@ -37,6 +37,10 @@ type Set struct {
 }
 
 func Load(siteRoot string, cfg config.SiteConfig) (Set, error) {
+	return LoadWithImages(siteRoot, cfg, nil)
+}
+
+func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *ImageOutputs) (Set, error) {
 	absSiteRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return Set{}, fmt.Errorf("resolve site root %q: %w", siteRoot, err)
@@ -71,7 +75,7 @@ func Load(siteRoot string, cfg config.SiteConfig) (Set, error) {
 		return Set{}, fmt.Errorf("load templates: missing required %s", baseTemplateFile)
 	}
 
-	funcs, err := FuncMap(absSiteRoot, cfg)
+	funcs, err := FuncMap(absSiteRoot, cfg, images)
 	if err != nil {
 		return Set{}, err
 	}
@@ -170,7 +174,7 @@ func (s Set) Execute(name string, data any) (string, error) {
 	return b.String(), nil
 }
 
-func funcMapWith(siteRoot string, cfg config.SiteConfig, tr i18n.Translations) template.FuncMap {
+func funcMapWith(siteRoot string, cfg config.SiteConfig, tr i18n.Translations, images *ImageOutputs) template.FuncMap {
 	return template.FuncMap{
 		"t":                 tr.T,
 		"formatDate":        formatDate,
@@ -201,7 +205,7 @@ func funcMapWith(siteRoot string, cfg config.SiteConfig, tr i18n.Translations) t
 		"imagePresetSrcset": imagePresetSrcsetFunc(siteRoot, cfg),
 		"imagePresetSizes":  imagePresetSizesFunc(cfg),
 		"readFile":          readFileFunc(siteRoot, cfg),
-		"resizeImage":       resizeImageFunc(siteRoot, cfg),
+		"resizeImage":       resizeImageFunc(siteRoot, cfg, images),
 		"sortDesc":          sortDesc,
 		"dig":               digValue,
 		"dict":              dict,
@@ -458,10 +462,10 @@ func digValue(values map[string]any, path string) any {
 
 // FuncMap returns the site template functions, including translations, for
 // other template sets such as shortcodes.
-func FuncMap(siteRoot string, cfg config.SiteConfig) (template.FuncMap, error) {
+func FuncMap(siteRoot string, cfg config.SiteConfig, images *ImageOutputs) (template.FuncMap, error) {
 	tr, err := i18n.Load(siteRoot, cfg)
 	if err != nil {
 		return nil, err
 	}
-	return funcMapWith(siteRoot, cfg, tr), nil
+	return funcMapWith(siteRoot, cfg, tr, images), nil
 }

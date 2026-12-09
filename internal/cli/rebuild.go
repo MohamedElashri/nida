@@ -10,12 +10,14 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/feeds"
 	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
 	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/searchindex"
 	"github.com/MohamedElashri/nida/internal/site"
 	"github.com/MohamedElashri/nida/internal/sitemap"
+	"github.com/MohamedElashri/nida/internal/templates"
 )
 
 func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error) {
@@ -30,12 +32,13 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 	return publishSite(opts.siteRoot, cfg, path)
 }
 
-func renderBuildState(siteRoot string, cfg config.SiteConfig, path string) (buildResult, error) {
-	state, err := site.Load(siteRoot, cfg)
+func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile) (buildResult, error) {
+	images := templates.NewImageOutputs(emit)
+	state, err := site.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return buildResult{}, err
 	}
-	pages, err := render.RenderSite(siteRoot, cfg, state)
+	pages, err := render.RenderSiteWithImages(siteRoot, cfg, state, images)
 	if err != nil {
 		return buildResult{}, err
 	}

@@ -94,7 +94,7 @@ nida check ./my-site
 nida check --site ./my-site --external
 ```
 
-Plans the full site without writing to the output directory. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing Markdown images, template errors, unknown shortcodes, and output path conflicts, and exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
+Plans the full site without writing files. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing Markdown images, template errors, unknown shortcodes, and output path conflicts, and exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
 
 `--external` also requests every external link in page content (HEAD, falling back to GET) and fails on network errors or HTTP 4xx/5xx. It needs network access, so it is opt-in. The checker connects directly to public addresses, including when a link redirects. Use `--allow-private-links` with `--external` to check trusted private links or use the environment’s HTTP proxy.
 

@@ -33,23 +33,6 @@ func ScaleImage(src image.Image, width, height int) image.Image {
 	return resized
 }
 
-// EncodeImage writes img to path as "jpeg", "png", or "gif".
-func EncodeImage(path string, img image.Image, format string, quality int) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create dir for resized: %w", err)
-	}
-	outFile, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("create resized file: %w", err)
-	}
-	err = Encode(outFile, img, format, quality)
-	closeErr := outFile.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
-}
-
 // Encode writes img as JPEG, PNG, or GIF.
 func Encode(w io.Writer, img image.Image, format string, quality int) error {
 	if quality <= 0 || quality > 100 {

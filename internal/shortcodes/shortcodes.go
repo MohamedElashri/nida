@@ -29,12 +29,16 @@ type Set struct {
 }
 
 func Load(siteRoot string, cfg config.SiteConfig) (*Set, error) {
+	return LoadWithImages(siteRoot, cfg, nil)
+}
+
+func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.ImageOutputs) (*Set, error) {
 	absSiteRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return nil, fmt.Errorf("resolve site root %q: %w", siteRoot, err)
 	}
 	set := &Set{templates: map[string]*template.Template{}}
-	funcs, err := templates.FuncMap(absSiteRoot, cfg)
+	funcs, err := templates.FuncMap(absSiteRoot, cfg, images)
 	if err != nil {
 		return nil, err
 	}
