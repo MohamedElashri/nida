@@ -2,10 +2,14 @@ package linkcheck
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestCollectAndCheck(t *testing.T) {
@@ -49,5 +53,32 @@ func TestPublicAddress(t *testing.T) {
 		if publicAddress(netip.MustParseAddr(address)) {
 			t.Errorf("non-public address accepted: %s", address)
 		}
+	}
+}
+
+func TestPublicDialBoundsDNSAndFallback(t *testing.T) {
+	var dnsDeadline time.Time
+	var attempts []string
+	resolve := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		var ok bool
+		dnsDeadline, ok = ctx.Deadline()
+		if !ok || dnsDeadline.After(time.Now().Add(publicDialTimeout)) {
+			t.Fatalf("resolver did not receive a bounded context")
+		}
+		return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}, nil
+	}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		attempts = append(attempts, address)
+		deadline, ok := ctx.Deadline()
+		if !ok || deadline.After(dnsDeadline) || (len(attempts) == 1 && !deadline.Before(dnsDeadline)) {
+			t.Fatalf("attempt %d exceeded its dial budget", len(attempts))
+		}
+		return nil, errors.New("unavailable")
+	}
+	if _, err := dialPublicWith(context.Background(), "tcp", "example.com:443", resolve, dial); err == nil {
+		t.Fatal("expected connection error")
+	}
+	if !slices.Equal(attempts, []string{"8.8.8.8:443", "1.1.1.1:443"}) {
+		t.Fatalf("unexpected attempts: %v", attempts)
 	}
 }

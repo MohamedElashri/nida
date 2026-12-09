@@ -56,22 +56,45 @@ func NewClient(allowPrivate bool) *http.Client {
 	return client
 }
 
+const publicDialTimeout = 10 * time.Second
+
 func dialPublic(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := net.Dialer{KeepAlive: 30 * time.Second}
+	return dialPublicWith(ctx, network, address, net.DefaultResolver.LookupNetIP, dialer.DialContext)
+}
+
+func dialPublicWith(
+	ctx context.Context,
+	network, address string,
+	resolve func(context.Context, string, string) ([]netip.Addr, error),
+	dial func(context.Context, string, string) (net.Conn, error),
+) (net.Conn, error) {
+	// The transport detaches connection establishment from request timeouts.
+	// Bound resolution and all connection attempts with a separate deadline.
+	ctx, cancel := context.WithTimeout(ctx, publicDialTimeout)
+	defer cancel()
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
-	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	addresses, err := resolve(ctx, "ip", host)
 	if err != nil {
 		return nil, err
 	}
-	var dialer net.Dialer
-	var connectionErrors []error
+	var public []netip.Addr
 	for _, ip := range addresses {
-		if !publicAddress(ip) {
-			continue
+		if publicAddress(ip) {
+			public = append(public, ip.Unmap())
 		}
-		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+	}
+	deadline, _ := ctx.Deadline()
+	var connectionErrors []error
+	for i, ip := range public {
+		// Reserve time for subsequent addresses when the first is unreachable.
+		budget := time.Until(deadline) / time.Duration(len(public)-i)
+		attempt, cancel := context.WithTimeout(ctx, budget)
+		conn, err := dial(attempt, network, net.JoinHostPort(ip.String(), port))
+		cancel()
 		if err == nil {
 			return conn, nil
 		}
