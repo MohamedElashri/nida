@@ -12,6 +12,8 @@ site. Pass the site root as an argument or with `--site`; `nida serve ./my-site`
 and `nida serve --site ./my-site` are the same. Giving both is an error. Flags
 can come before or after the path.
 
+Build, serve, and check require `--compile-sass` when the site has enabled SCSS entry points. Pass it for trusted input.
+
 ## Init
 
 ```bash

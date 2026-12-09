@@ -1152,3 +1152,39 @@ func TestMigrateKeepsTranslatedTemplatesOnContentDiagnostic(t *testing.T) {
 		t.Fatalf("expected translated templates, report=%s, err=%v", report, err)
 	}
 }
+
+func TestSiteCommandsRequireOptInForSass(t *testing.T) {
+	dir := t.TempDir()
+	if code := run(&bytes.Buffer{}, &bytes.Buffer{}, []string{"init", dir}); code != 0 {
+		t.Fatalf("init returned %d", code)
+	}
+	file := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(raw, []byte("\n[pipeline.scss]\nenabled = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	css := filepath.Join(dir, "static", "css")
+	if err := os.MkdirAll(css, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(css, "main.scss"), []byte("body { color: red; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	for _, command := range []string{"build", "check", "serve"} {
+		stderr := &bytes.Buffer{}
+		if code := run(&bytes.Buffer{}, stderr, []string{command, dir}); code == 0 || !strings.Contains(stderr.String(), "--compile-sass") {
+			t.Errorf("%s without opt-in returned %d, %s", command, code, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public")); !os.IsNotExist(err) {
+		t.Fatalf("failed build published output: %v", err)
+	}
+	stderr := &bytes.Buffer{}
+	if code := run(&bytes.Buffer{}, stderr, []string{"check", "--compile-sass", dir}); code == 0 || !strings.Contains(stderr.String(), "requires the 'sass' CLI") {
+		t.Errorf("check with opt-in returned %d, %s", code, stderr)
+	}
+}
