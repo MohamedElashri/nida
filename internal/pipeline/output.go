@@ -32,7 +32,9 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 		if d.IsDir() {
 			return nil
 		}
-		if !strings.HasSuffix(path, ".html") {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".html", ".htm", ".xhtml", ".shtml":
+		default:
 			return nil
 		}
 
@@ -41,7 +43,11 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 			return fmt.Errorf("read %q: %w", path, err)
 		}
 
-		rewritten := rewriteHTML(string(data), manifest, config.BasePath(cfg.BaseURL))
+		rel, err := filepath.Rel(outputDir, path)
+		if err != nil {
+			return err
+		}
+		rewritten := rewriteHTML(string(data), manifest, config.BasePath(cfg.BaseURL), filepath.ToSlash(rel))
 		if rewritten == string(data) {
 			return nil
 		}

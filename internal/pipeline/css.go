@@ -13,8 +13,9 @@ import (
 // every other asset has its hashed name, so its references can point at
 // those names and its own hash covers the bytes that are served.
 type pendingStylesheet struct {
-	rel  string
-	data []byte
+	rel    string
+	source string
+	data   []byte
 }
 
 var (
@@ -26,17 +27,19 @@ var (
 // stylesheet that imports another waits for it, so the import can name the
 // imported file's hash; an import cycle is written with what is known.
 func finishStylesheets(outputRoot string, pending []pendingStylesheet, manifest Manifest, basePath string) error {
+	return emitStylesheets(pending, manifest, basePath, directoryEmitter(outputRoot, outputRoot))
+}
+
+func emitStylesheets(pending []pendingStylesheet, manifest Manifest, basePath string, emit EmitFile) error {
 	waiting := make(map[string]bool, len(pending))
 	for _, sheet := range pending {
 		waiting[sheet.rel] = true
 	}
 	write := func(sheet pendingStylesheet) error {
 		css := rewriteCSS(string(sheet.data), sheet.rel, manifest, basePath)
-		fpPath, err := fingerprintData([]byte(css), sheet.rel, outputRoot)
-		if err != nil {
+		if err := emitFingerprint(sheet.rel, sheet.source, []byte(css), manifest, emit); err != nil {
 			return fmt.Errorf("fingerprint %q: %w", sheet.rel, err)
 		}
-		manifest[sheet.rel] = fpPath
 		delete(waiting, sheet.rel)
 		return nil
 	}

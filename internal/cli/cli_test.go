@@ -733,3 +733,69 @@ func TestBuildRefusesBundleResourceClash(t *testing.T) {
 		t.Fatalf("expected a resource clash error, got code=%d stderr=%s", code, stderr.String())
 	}
 }
+
+func TestOutputCollisionKeepsPreviousBuild(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	home := filepath.Join(dir, "public", "index.html")
+	before, err := os.ReadFile(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The root page owns index.html, so a feed cannot use it as a directory.
+	raw = bytes.Replace(raw, []byte(`filename = "feed.xml"`), []byte(`filename = "index.html/feed.xml"`), 1)
+	if err := os.WriteFile(cfg, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"check", "build"} {
+		stderr.Reset()
+		if code := run(stdout, stderr, []string{command, dir}); code == 0 || !strings.Contains(stderr.String(), "as a file") {
+			t.Fatalf("%s must reject the collision, got %d: %s", command, code, stderr)
+		}
+	}
+	after, err := os.ReadFile(home)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("previous output changed: %v", err)
+	}
+}
+
+func TestBuildPreservesBundleHTMLWithLocalAssets(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(raw, []byte("\n[pipeline]\nfingerprint = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join("posts", "content-model")
+	body := `<link rel="stylesheet" href="site.css">`
+	for name, content := range map[string]string{"detail.html": body, "site.css": "body { color: red }"} {
+		if err := os.WriteFile(filepath.Join(dir, "content", bundle, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "public", bundle, "detail.html"))
+	if err != nil || string(got) != body {
+		t.Fatalf("bundle HTML was changed: %q, %v", got, err)
+	}
+}

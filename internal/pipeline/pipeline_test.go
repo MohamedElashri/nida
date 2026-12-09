@@ -28,7 +28,7 @@ func TestProcessCompilesThemeSCSSWithoutSiteStaticDir(t *testing.T) {
 
 	binDir := t.TempDir()
 	sassPath := filepath.Join(binDir, "sass")
-	sassScript := "#!/bin/sh\nout=\"$4\"\nmkdir -p \"${out%/*}\"\nprintf 'compiled css\\n' > \"$out\"\n"
+	sassScript := "#!/bin/sh\nprintf 'compiled css\\n'\n"
 	if err := os.WriteFile(sassPath, []byte(sassScript), 0o755); err != nil {
 		t.Fatalf("write fake sass: %v", err)
 	}
@@ -186,5 +186,23 @@ func TestProcessCopiesWebPWithoutResizing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "public", "photo.webp")); err != nil {
 		t.Fatalf("expected the WebP file to be copied: %v", err)
+	}
+}
+
+func TestEmitStaticRejectsSameLayerSassCollision(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "static", "css")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"main.scss", "main.sass"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.SCSS.Enabled = true
+	if _, err := EmitStatic(root, cfg, nil); err == nil || !strings.Contains(err.Error(), "same stylesheet") {
+		t.Fatalf("expected a same-layer stylesheet conflict, got %v", err)
 	}
 }

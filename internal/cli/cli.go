@@ -18,7 +18,6 @@ import (
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/config"
-	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/scaffold"
@@ -373,23 +372,11 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 }
 
 func buildSite(opts commandOptions) (buildResult, error) {
-	result, err := buildSiteState(opts)
+	cfg, path, err := loadCommandConfig(opts)
 	if err != nil {
 		return buildResult{}, err
 	}
-	if err := output.WriteSite(opts.siteRoot, result.cfg, result.pages); err != nil {
-		return buildResult{}, err
-	}
-	if err := writeGenerated(opts.siteRoot, result); err != nil {
-		return buildResult{}, err
-	}
-	if err := assets.Copy(opts.siteRoot, result.cfg); err != nil {
-		return buildResult{}, err
-	}
-	if err := assets.CopyPageBundles(opts.siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index)); err != nil {
-		return buildResult{}, err
-	}
-	return result, nil
+	return publishSite(opts.siteRoot, cfg, path)
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {
