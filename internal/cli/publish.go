@@ -73,7 +73,7 @@ func checkPublishedImages(result buildResult, plan *output.Plan) error {
 	return nil
 }
 
-func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (buildResult, error) {
+func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, compileSass bool) (buildResult, error) {
 	var result buildResult
 	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
 		var err error
@@ -85,10 +85,15 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (bui
 			stagedConfig := cfg
 			stagedConfig.OutputDir = stage
 			return pipeline.RewriteOutputFiles(siteRoot, stagedConfig, manifest)
-		}, false)
+		}, !compileSass)
 	})
+	if errors.Is(err, pipeline.ErrSassDeferred) {
+		err = errSassOptIn
+	}
 	if err != nil {
 		return buildResult{}, err
 	}
 	return result, nil
 }
+
+var errSassOptIn = errors.New("SCSS needs the local Sass compiler. Use --compile-sass with trusted site input")

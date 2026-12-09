@@ -24,7 +24,7 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 		config.BasePath(cfg.BaseURL) != config.BasePath(previous.cfg.BaseURL) {
 		return buildResult{}, fmt.Errorf("restart serve to apply changes to output_dir, server settings, or the base URL path")
 	}
-	return publishSite(opts.siteRoot, cfg, path)
+	return publishSite(opts.siteRoot, cfg, path, opts.compileSass)
 }
 
 func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit pipeline.EmitFile) (buildResult, error) {

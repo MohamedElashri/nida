@@ -40,6 +40,7 @@ type commandOptions struct {
 	outputDir         string
 	external          bool
 	allowPrivateLinks bool
+	compileSass       bool
 }
 
 type initOptions struct {
@@ -232,6 +233,7 @@ func parseBuildFlags(args []string) (commandOptions, error) {
 
 	opts := commandOptions{}
 	addSiteFlags(fs, &opts)
+	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run the local Sass compiler for trusted site input")
 	addContentFlags(fs, &opts)
 
 	if err := parseSiteArgs(fs, &opts, args); err != nil {
@@ -246,6 +248,7 @@ func parseServeFlags(args []string) (commandOptions, error) {
 
 	opts := commandOptions{}
 	addSiteFlags(fs, &opts)
+	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run the local Sass compiler for trusted site input")
 	addContentFlags(fs, &opts)
 	fs.IntVar(&opts.port, "port", 0, "override server port")
 	fs.IntVar(&opts.port, "p", 0, "override server port")
@@ -262,6 +265,7 @@ func parseCheckFlags(args []string) (commandOptions, error) {
 
 	opts := commandOptions{}
 	addSiteFlags(fs, &opts)
+	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run the local Sass compiler for trusted site input")
 	fs.BoolVar(&opts.drafts, "drafts", false, "include draft content")
 	fs.BoolVar(&opts.drafts, "d", false, "include draft content")
 	fs.BoolVar(&opts.future, "future", false, "include future-dated content")
@@ -358,7 +362,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	if activeConfig.OutputDir != cfg.OutputDir {
 		return writeCommandError(stderr, errors.New("output_dir changed during startup; restart serve to use the new directory"))
 	}
-	current, err := publishSite(opts.siteRoot, activeConfig, path)
+	current, err := publishSite(opts.siteRoot, activeConfig, path, opts.compileSass)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
@@ -422,7 +426,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	return publishSite(opts.siteRoot, cfg, path)
+	return publishSite(opts.siteRoot, cfg, path, opts.compileSass)
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {
@@ -481,9 +485,9 @@ func writeUsage(w io.Writer) {
 	_, _ = io.WriteString(w, `Usage:
   nida init [PATH]
   nida new [-s PATH] [--site PATH] [-c PATH] [--config PATH] CONTENT_PATH
-  nida serve [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [-p PORT] [--port PORT]
-  nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR]
-  nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external [--allow-private-links]]
+  nida serve [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [-p PORT] [--port PORT] [--compile-sass]
+  nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [--compile-sass]
+  nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external [--allow-private-links]] [--compile-sass]
   nida migrate [--from NAME] [--urls keep|redirect] [-n] [--dry-run] [--no-check] [--compile-sass] SOURCE DEST
   nida version
 

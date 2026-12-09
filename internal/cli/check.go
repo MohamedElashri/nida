@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/linkcheck"
 	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 )
 
 // runCheck runs the build up to the write plan, with diagnostics on, and
@@ -22,7 +24,10 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	writeWarnings(stderr, cfg.Warnings)
 	cfg.Diagnostics.Enabled = true
 
-	result, err := checkSite(opts.siteRoot, cfg, path, false)
+	result, err := checkSite(opts.siteRoot, cfg, path, !opts.compileSass)
+	if errors.Is(err, pipeline.ErrSassDeferred) {
+		err = errSassOptIn
+	}
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
