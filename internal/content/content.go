@@ -47,6 +47,21 @@ func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, s
 	bundleDirs := map[string]bool{}
 	stagingRoot := safepath.PublicationStatePath(outputRoot)
 
+	excluded := map[string]bool{outputRoot: true, stagingRoot: true}
+	if scanPublicationState {
+		for _, name := range []string{
+			cfg.TemplateDir, cfg.StaticDir, cfg.ThemesDir, cfg.DataDir, "i18n", "archetypes", ".git", ".hg", ".svn",
+		} {
+			dir, err := safepath.Join(contentRoot, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if dir != contentRoot {
+				excluded[dir] = true
+			}
+		}
+	}
+
 	err := filepath.WalkDir(contentRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path == contentRoot && os.IsNotExist(walkErr) {
@@ -56,14 +71,14 @@ func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, s
 		}
 
 		if d.IsDir() {
-			if path == outputRoot || path == stagingRoot {
+			if excluded[path] {
 				return fs.SkipDir
 			}
 			if scanPublicationState && path != contentRoot {
 				if strings.HasPrefix(d.Name(), safepath.PublicationStatePrefix) && safepath.IsPublicationState(contentRoot, path) {
 					return fs.SkipDir
 				}
-				if safepath.IsPublicationState(contentRoot, safepath.PublicationStatePath(path)) {
+				if safepath.IsPublishedOutput(contentRoot, path) {
 					return fs.SkipDir
 				}
 			}

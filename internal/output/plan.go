@@ -28,7 +28,12 @@ func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan
 	if _, err := publicationDestination(siteRoot, cfg, configPath); err != nil {
 		return nil, err
 	}
-	return NewPlan(nil), nil
+	plan := NewPlan(nil)
+	return plan, plan.addPublicationMarker()
+}
+
+func (p *Plan) addPublicationMarker() error {
+	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(safepath.PublicationMarker))
 }
 
 func (p *Plan) Page(page render.Page) error {

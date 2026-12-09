@@ -383,3 +383,36 @@ Root page body.
 		t.Fatalf("expected root SectionPath, got %q", page.SectionPath)
 	}
 }
+
+func TestRootContentSkipsProjectDirectoriesAndStaleJournals(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.ContentDir = "."
+	files := map[string]string{
+		"notes.md":                  "+++\ntitle = \"Site notes\"\n+++\n",
+		"archive/keep.md":           "+++\ntitle = \"Restored source\"\n+++\n",
+		".nida-build-archive/owner": "nida publication v1\n",
+		"old/copy.md":               "# Generated copy",
+		"old/.nida-publication":     "nida publication v1\n",
+		".nida-build-old/owner":     "nida publication v1\n",
+	}
+	for _, dir := range []string{cfg.TemplateDir, cfg.StaticDir, cfg.ThemesDir, cfg.DataDir, "archetypes", "i18n", ".git"} {
+		files[dir+"/project-note.md"] = "# Project note"
+	}
+	for name, contents := range files {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pages, _, err := Discover(root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].RelativePath != "archive/keep.md" || pages[1].RelativePath != "notes.md" {
+		t.Fatalf("unexpected root content pages: %+v", pages)
+	}
+}

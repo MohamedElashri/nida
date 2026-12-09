@@ -297,14 +297,25 @@ func CopyFile(srcRoot, src, dstRoot, dst string) error {
 }
 
 const (
-	PublicationStatePrefix = ".nida-build-"
-	PublicationMarker      = "nida publication v1\n"
+	PublicationStatePrefix  = ".nida-build-"
+	PublicationOutputMarker = ".nida-publication"
+	PublicationMarker       = "nida publication v1\n"
 )
 
-// IsPublicationState reports whether dir contains Nida's regular ownership marker.
-// Content discovery uses it to recognize output trees from earlier builds.
+// IsPublicationState reports whether dir contains Nida's ownership marker.
 func IsPublicationState(root, dir string) bool {
-	marker, err := Join(dir, "owner")
+	return hasPublicationMarker(root, dir, "owner")
+}
+
+// IsPublishedOutput recognizes a published tree and its matching journal.
+// A journal can survive after the old output path is repurposed.
+func IsPublishedOutput(root, dir string) bool {
+	return hasPublicationMarker(root, dir, PublicationOutputMarker) &&
+		IsPublicationState(root, PublicationStatePath(dir))
+}
+
+func hasPublicationMarker(root, dir, name string) bool {
+	marker, err := Join(dir, name)
 	if err != nil {
 		return false
 	}
