@@ -202,7 +202,7 @@ func TestEmitStaticRejectsSameLayerSassCollision(t *testing.T) {
 	}
 	cfg := config.DefaultSiteConfig()
 	cfg.Pipeline.SCSS.Enabled = true
-	if _, err := EmitStatic(root, cfg, nil); err == nil || !strings.Contains(err.Error(), "same stylesheet") {
+	if _, err := EmitStatic(root, cfg, nil, false); err == nil || !strings.Contains(err.Error(), "same stylesheet") {
 		t.Fatalf("expected a same-layer stylesheet conflict, got %v", err)
 	}
 }

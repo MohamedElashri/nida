@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -28,7 +29,7 @@ func Process(siteRoot string, cfg config.SiteConfig) (Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return emitStatic(siteRoot, cfg, directoryEmitter(siteRoot, outputRoot), false)
+	return emitStatic(siteRoot, cfg, directoryEmitter(siteRoot, outputRoot), false, false)
 }
 
 func directoryEmitter(siteRoot, outputRoot string) EmitFile {
@@ -58,11 +59,11 @@ func directoryEmitter(siteRoot, outputRoot string) EmitFile {
 
 // EmitStatic resolves site and theme overrides and emits every output path
 // without writing it directly. The same producer is used for builds and check.
-func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile) (Manifest, error) {
-	return emitStatic(siteRoot, cfg, emit, true)
+func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, deferSass bool) (Manifest, error) {
+	return emitStatic(siteRoot, cfg, emit, true, deferSass)
 }
 
-func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals bool) (Manifest, error) {
+func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals, deferSass bool) (Manifest, error) {
 	siteRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return nil, err
@@ -85,16 +86,21 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	manifest := make(Manifest)
 	seen := map[string]bool{}
 	var pending []pendingStylesheet
+	var deferred error
 	if cfg.Pipeline.SCSS.Enabled {
-		err := emitSCSS(siteRoot, staticRoot, cfg, func(rel, source string, data []byte) error {
+		err := emitSCSS(siteRoot, staticRoot, cfg, deferSass, func(rel, source string, data []byte) error {
 			seen[rel] = true
 			if cfg.Pipeline.Fingerprint {
-				pending = append(pending, pendingStylesheet{rel: rel, source: source, data: data})
+				if !deferSass {
+					pending = append(pending, pendingStylesheet{rel: rel, source: source, data: data})
+				}
 				return nil
 			}
 			return emit(rel, source, bytes.NewReader(data))
 		})
-		if err != nil {
+		if errors.Is(err, ErrSassDeferred) {
+			deferred = err
+		} else if err != nil {
 			return nil, err
 		}
 	}
@@ -142,7 +148,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 			return nil, err
 		}
 	}
-	return manifest, nil
+	return manifest, deferred
 }
 
 func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, originals bool) error {

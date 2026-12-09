@@ -711,7 +711,10 @@ func TestMigrationCheckNeedsSass(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if err := checkMigratedSite(dir); !errors.Is(err, migrate.ErrCheckIncomplete) {
+	if err := checkMigratedSite(dir, false); !errors.Is(err, migrate.ErrCheckIncomplete) || !strings.Contains(err.Error(), "--compile-sass") {
+		t.Fatalf("expected the default check to defer Sass, got %v", err)
+	}
+	if err := checkMigratedSite(dir, true); !errors.Is(err, migrate.ErrCheckIncomplete) {
 		t.Fatalf("expected a deferred check without Sass, got %v", err)
 	}
 }
@@ -1090,5 +1093,35 @@ title = "Chart"
 	}
 	if _, err := os.Stat(filepath.Join(dir, "public")); !os.IsNotExist(err) {
 		t.Fatalf("check modified the output: %v", err)
+	}
+}
+
+func TestMigrateKeepsTranslatedTemplatesOnPublicationConflict(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	fixture := os.DirFS(filepath.Join("..", "migrate", "testdata", "hugo-templates", "site"))
+	if err := os.CopyFS(source, fixture); err != nil {
+		t.Fatal(err)
+	}
+	static := filepath.Join(source, "static")
+	if err := os.MkdirAll(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "index.html"), []byte("static home"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 ||
+		!strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "would overwrite") {
+		t.Fatalf("expected a publication conflict, stdout=%q stderr=%q", stdout, stderr)
+	}
+	report, err := os.ReadFile(filepath.Join(dest, "MIGRATION.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(report), "Templates: translated from Hugo") {
+		t.Fatalf("expected translated templates to survive the conflict:\n%s", report)
 	}
 }

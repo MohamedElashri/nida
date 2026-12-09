@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/url"
 
@@ -13,14 +14,15 @@ import (
 	"github.com/MohamedElashri/nida/internal/route"
 )
 
-func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error) error {
+func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error, deferSass bool) error {
 	for _, page := range result.pages {
 		if err := plan.Page(page); err != nil {
 			return err
 		}
 	}
-	manifest, err := pipeline.EmitStatic(siteRoot, result.cfg, plan.Emit)
-	if err != nil {
+	manifest, err := pipeline.EmitStatic(siteRoot, result.cfg, plan.Emit, deferSass)
+	deferred := errors.Is(err, pipeline.ErrSassDeferred)
+	if err != nil && !deferred {
 		return err
 	}
 	if rewrite != nil {
@@ -40,7 +42,13 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit); err != nil {
 		return err
 	}
-	return checkPublishedImages(result, plan)
+	if err := checkPublishedImages(result, plan); err != nil {
+		return err
+	}
+	if deferred {
+		return pipeline.ErrSassDeferred
+	}
+	return nil
 }
 
 func checkPublishedImages(result buildResult, plan *output.Plan) error {
@@ -77,7 +85,7 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (bui
 			stagedConfig := cfg
 			stagedConfig.OutputDir = stage
 			return pipeline.RewriteOutputFiles(siteRoot, stagedConfig, manifest)
-		})
+		}, false)
 	})
 	if err != nil {
 		return buildResult{}, err

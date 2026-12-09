@@ -18,7 +18,10 @@ import (
 // ErrSassUnavailable means an enabled build step needs a compiler outside Nida.
 var ErrSassUnavailable = errors.New("SCSS compilation requires the 'sass' CLI")
 
-func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, emit func(string, string, []byte) error) error {
+// ErrSassDeferred means validation reserved known paths without invoking Sass.
+var ErrSassDeferred = errors.New("Sass compilation was deferred")
+
+func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, deferSass bool, emit func(string, string, []byte) error) error {
 	entryDir := cfg.Pipeline.SCSS.EntryDir
 	if entryDir == "" {
 		entryDir = "css"
@@ -63,6 +66,19 @@ func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, emit func(stri
 	if len(sources) == 0 {
 		return nil
 	}
+	names := make([]string, 0, len(sources))
+	for rel := range sources {
+		names = append(names, rel)
+	}
+	slices.Sort(names)
+	if deferSass {
+		for _, rel := range names {
+			if err := emit(rel, sources[rel], nil); err != nil {
+				return err
+			}
+		}
+		return ErrSassDeferred
+	}
 	sass, err := exec.LookPath("sass")
 	if errors.Is(err, exec.ErrNotFound) {
 		return ErrSassUnavailable
@@ -70,11 +86,6 @@ func emitSCSS(siteRoot, staticRoot string, cfg config.SiteConfig, emit func(stri
 	if err != nil {
 		return fmt.Errorf("find Sass compiler: %w", err)
 	}
-	names := make([]string, 0, len(sources))
-	for rel := range sources {
-		names = append(names, rel)
-	}
-	slices.Sort(names)
 	for _, rel := range names {
 		src := sources[rel]
 		cmd := exec.Command(sass, "--no-source-map", "--style=compressed", src)

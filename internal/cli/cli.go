@@ -484,7 +484,7 @@ func writeUsage(w io.Writer) {
   nida serve [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [-p PORT] [--port PORT]
   nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR]
   nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external [--allow-private-links]]
-  nida migrate [--from NAME] [--urls keep|redirect] [-n] [--dry-run] [--no-check] SOURCE DEST
+  nida migrate [--from NAME] [--urls keep|redirect] [-n] [--dry-run] [--no-check] [--compile-sass] SOURCE DEST
   nida version
 
 Commands:
