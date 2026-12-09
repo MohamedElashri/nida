@@ -33,8 +33,8 @@ Nida warns about keys it does not recognize, for example `warning: unknown confi
 | `author` | string | empty | Site author. |
 | `content_dir` | string | `content` | Directory containing Markdown content. |
 | `template_dir` | string | `templates` | Directory containing site templates. |
-| `static_dir` | string | `static` | Directory containing static assets. |
-| `output_dir` | string | `public` | Directory where generated output is written. |
+| `static_dir` | string | `static` | Directory containing static assets, relative to the site root. Use a dedicated subdirectory. |
+| `output_dir` | string | `public` | Directory where generated output is written. Keep it separate from source directories and the selected config file. |
 | `themes_dir` | string | `themes` | Directory containing available themes. |
 | `data_dir` | string | `data` | Directory of TOML, JSON, and YAML files exposed to templates as `.Data`. |
 | `theme` | string | empty | Theme name under `themes_dir`. Empty means use site templates/static directly. |

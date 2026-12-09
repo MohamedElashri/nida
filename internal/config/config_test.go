@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -273,7 +274,7 @@ filename = "feed.xml"
 }
 
 func TestValidateRejectsOutputOverSources(t *testing.T) {
-	for _, output := range []string{"content", "content/out", "static/", "data", ".git", "templates/x/.."} {
+	for _, output := range []string{"content", "content/out", "static/", "data", "i18n", "archetypes/old", ".git", "templates/x/.."} {
 		cfg := validConfig()
 		cfg.OutputDir = output
 		if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "overlaps") {
@@ -300,4 +301,18 @@ func validConfig() SiteConfig {
 	cfg.Title = "Site"
 	cfg.BaseURL = "https://example.com/"
 	return cfg
+}
+
+func TestLoadProtectsSelectedConfigFromOutput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "public", "custom.toml")
+	if err := os.Mkdir(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("base_url = \"https://example.com\"\ntitle = \"Site\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(Options{SiteRoot: dir, Path: path}); err == nil || !strings.Contains(err.Error(), "contains the selected config") {
+		t.Fatalf("expected selected config conflict, got %v", err)
+	}
 }

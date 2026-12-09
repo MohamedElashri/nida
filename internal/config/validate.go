@@ -2,7 +2,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -89,7 +91,7 @@ func Validate(cfg SiteConfig) error {
 	}
 
 	for field, value := range requiredPaths {
-		allowDot := field != "output_dir" && !strings.Contains(field, ".filename")
+		allowDot := field != "output_dir" && field != "static_dir" && !strings.Contains(field, ".filename")
 		if err := safepath.ValidateRelative(field, value, allowDot); err != nil {
 			problems = append(problems, err.Error())
 		}
@@ -147,6 +149,8 @@ func outputOverlaps(cfg SiteConfig) []string {
 		{"static_dir", cfg.StaticDir},
 		{"themes_dir", cfg.ThemesDir},
 		{"data_dir", cfg.DataDir},
+		{"translations", "i18n"},
+		{"archetypes", "archetypes"},
 		{"the Git repository", ".git"},
 	}
 	var problems []string
@@ -169,4 +173,39 @@ func cleanSlash(dir string) string {
 // within reports whether path is inside dir.
 func within(path, dir string) bool {
 	return strings.HasPrefix(path, dir+"/")
+}
+
+// ValidateOutputConfig protects the selected config file as well as a target
+// reached through a symlink. An external config is allowed outside the output.
+func ValidateOutputConfig(siteRoot string, cfg SiteConfig, configPath string) error {
+	siteRoot, err := filepath.Abs(siteRoot)
+	if err != nil {
+		return err
+	}
+	output, err := safepath.Join(siteRoot, cfg.OutputDir)
+	if err != nil {
+		return err
+	}
+	check := func(output, source string) error {
+		rel, err := filepath.Rel(output, source)
+		if err == nil && !safepath.Escapes(rel) {
+			return fmt.Errorf("output_dir %q contains the selected config %q", cfg.OutputDir, configPath)
+		}
+		return nil
+	}
+	if err := check(output, configPath); err != nil {
+		return err
+	}
+	actualConfig, err := filepath.EvalSymlinks(configPath)
+	if err != nil {
+		return fmt.Errorf("resolve selected config: %w", err)
+	}
+	actualRoot, err := filepath.EvalSymlinks(siteRoot)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("resolve site root: %w", err)
+	}
+	if err == nil {
+		return check(filepath.Join(actualRoot, cfg.OutputDir), actualConfig)
+	}
+	return nil
 }
