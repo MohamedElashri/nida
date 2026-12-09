@@ -58,6 +58,7 @@ func TestExplicitPageDecodesURLPathOnce(t *testing.T) {
 		input, decoded, escaped string
 	}{
 		{"/my%20page", "/my page/", "/my%20page/"},
+		{"/notes%20", "/notes /", "/notes%20/"},
 		{"/notes/caf%C3%A9.html", "/notes/café.html", "/notes/caf%C3%A9.html"},
 		{"/100%25.html", "/100%.html", "/100%25.html"},
 	} {
