@@ -37,6 +37,34 @@ jobs:
             exit 1
           fi
 
+      - name: Read changelog entry
+        if: startsWith(github.ref, 'refs/tags/')
+        id: notes
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          notes="${RUNNER_TEMP}/nida-release-notes.md"
+          awk -v heading="## [${TAG#v}] - " '
+            /^## / {
+              if (inside) exit
+              inside = index($0, heading) == 1
+              next
+            }
+            inside && (NF || started) {
+              started = 1
+              print
+            }
+          ' CHANGELOG.md > "${notes}"
+
+          if [[ ! -s "${notes}" ]]; then
+            echo "no changelog entry for ${TAG}" >&2
+            exit 1
+          fi
+          printf 'path=%s\n' "${notes}" >> "${GITHUB_OUTPUT}"
+
       - name: Set up GoReleaser
         uses: goreleaser/goreleaser-action@v7.3.0
         with:
@@ -47,7 +75,10 @@ jobs:
         uses: goreleaser/goreleaser-action@v7.3.0
         with:
           version: "~> v2"
-          args: ${{ startsWith(github.ref, 'refs/tags/') && 'release --clean' || 'release --snapshot --clean' }}
+          args: >-
+            ${{ startsWith(github.ref, 'refs/tags/')
+                && format('release --clean --release-notes "{0}"', steps.notes.outputs.path)
+                || 'release --snapshot --clean' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

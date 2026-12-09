@@ -71,6 +71,7 @@ changelog:
       - "^chore:"
 
 release:
+  name_template: "Nida {{ .Version }}"
   github:
     owner: MohamedElashri
     name: nida

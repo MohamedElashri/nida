@@ -94,7 +94,7 @@ nida version
 
 `.github/workflows/release.yml` runs on `v*` tags and manual dispatch.
 
-For tag runs, it validates the tag shape, installs GoReleaser, runs `goreleaser release --clean`, publishes release assets with `GITHUB_TOKEN`, checks out `MohamedElashri/homebrew-nida`, renders `packaging/homebrew/Formula/nida.rb.tpl`, and pushes the formula when it changed.
+For tag runs, it validates the tag shape, installs GoReleaser, uses the matching `CHANGELOG.md` entry for the GitHub release notes, publishes release assets with `GITHUB_TOKEN`, checks out `MohamedElashri/homebrew-nida`, renders `packaging/homebrew/Formula/nida.rb.tpl`, and pushes the formula when it changed.
 
 For manual runs, it runs `goreleaser release --snapshot --clean` and stops before publishing or touching the tap.
 
