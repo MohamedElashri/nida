@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/diagnostics"
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
+	"github.com/MohamedElashri/nida/internal/route"
 )
 
 func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error) error {
@@ -34,7 +37,32 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 			return err
 		}
 	}
-	return assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit)
+	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit); err != nil {
+		return err
+	}
+	return checkPublishedImages(result, plan)
+}
+
+func checkPublishedImages(result buildResult, plan *output.Plan) error {
+	if !result.cfg.Diagnostics.Enabled {
+		return nil
+	}
+	base, err := url.Parse(result.cfg.BaseURL)
+	if err != nil {
+		return err
+	}
+	var issues []diagnostics.Issue
+	for _, page := range result.pages {
+		location, err := url.Parse(route.CanonicalURL(result.cfg.BaseURL, page.URL))
+		if err != nil {
+			return err
+		}
+		issues = append(issues, diagnostics.CheckImages(base, location, page.Content, plan.HasFile)...)
+	}
+	if len(issues) > 0 {
+		return diagnostics.Error{Issues: issues}
+	}
+	return nil
 }
 
 func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (buildResult, error) {

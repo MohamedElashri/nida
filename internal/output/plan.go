@@ -39,6 +39,12 @@ func (p *Plan) Page(page render.Page) error {
 	return p.Emit(path, fmt.Sprintf("page %q", page.URL), strings.NewReader(page.Content))
 }
 
+// HasFile reports whether this output path is registered as a file.
+func (p *Plan) HasFile(relativePath string) bool {
+	_, ok := p.files[filepath.FromSlash(relativePath)]
+	return ok
+}
+
 func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 	if err := safepath.ValidateRelative("output path", relativePath, false); err != nil {
 		return err

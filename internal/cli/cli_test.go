@@ -1036,3 +1036,40 @@ func TestTemplateImagesArePublishedWithoutChangingSources(t *testing.T) {
 		t.Fatalf("expected both derivatives after the source changed, got %v (%v)", fresh, err)
 	}
 }
+
+func TestCheckRequiresImagesAtTheirPublishedURL(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, body := range map[string]string{
+		"content/pages/chart.md": `+++
+title = "Chart"
++++
+![Chart](plot.png)
+`,
+		"content/pages/plot.png": "colocated resource",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"check", dir}); code == 0 || !strings.Contains(stderr.String(), "missing image asset") {
+		t.Fatalf("expected the colocated image to be missing from the output, code=%d stderr=%s", code, stderr)
+	}
+	static := filepath.Join(dir, "static", "chart")
+	if err := os.MkdirAll(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "plot.png"), []byte("published resource"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := run(stdout, stderr, []string{"check", dir}); code != 0 {
+		t.Fatalf("check rejected the published image: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public")); !os.IsNotExist(err) {
+		t.Fatalf("check modified the output: %v", err)
+	}
+}
