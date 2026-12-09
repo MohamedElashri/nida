@@ -119,7 +119,7 @@ func TestPublicationRejectsSourceInsideRecoveryState(t *testing.T) {
 func TestPublicationRejectsAliasOfRecoveryState(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.DefaultSiteConfig()
-	state := filepath.Join(root, publicationState(cfg.OutputDir))
+	state := filepath.Join(root, safepath.PublicationStatePath(cfg.OutputDir))
 	source := filepath.Join(state, "previous")
 	if err := os.MkdirAll(source, 0o755); err != nil {
 		t.Fatal(err)
