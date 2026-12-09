@@ -42,7 +42,7 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 
 func publishSite(siteRoot string, cfg config.SiteConfig, configPath string) (buildResult, error) {
 	var result buildResult
-	err := output.Publish(siteRoot, cfg, func(plan *output.Plan, stage string) error {
+	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
 		var err error
 		result, err = renderBuildState(siteRoot, cfg, configPath)
 		if err != nil {

@@ -1,60 +1,64 @@
 package pipeline
 
 import (
+	"net/url"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/route"
+	"golang.org/x/net/html"
 )
 
-var rewritePatterns = []struct {
-	pattern *regexp.Regexp
-	attrs   []int
-}{
-	{regexp.MustCompile(`<link\b[^>]*\bhref="([^"]*\.css)"`), []int{1}},
-	{regexp.MustCompile(`<script\b[^>]*\bsrc="([^"]*\.js)"`), []int{1}},
-	{regexp.MustCompile(`<img\b[^>]*\bsrcset="([^"]*)"`), []int{1}},
-	{regexp.MustCompile(`<img\b[^>]*\bsrc="([^"]*(?:\.png|\.jpg|\.jpeg|\.gif|\.webp|\.svg))"`), []int{1}},
-	{regexp.MustCompile(`<source\b[^>]*\bsrcset="([^"]*)"`), []int{1}},
-	{regexp.MustCompile(`<link\b[^>]*\bhref="([^"]*(?:\.svg|\.woff2?|\.ttf|\.eot))"`), []int{1}},
+// rewriteHTML changes asset attributes on real HTML tags. Unchanged tokens
+// retain their original bytes, including text containing HTML examples.
+func rewriteHTML(source string, manifest Manifest, basePath, document string) string {
+	if len(manifest) == 0 {
+		return source
+	}
+	tokens := html.NewTokenizer(strings.NewReader(source))
+	var out strings.Builder
+	offset, copied := 0, 0
+	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
+		end := offset + len(tokens.Raw())
+		if kind == html.StartTagToken || kind == html.SelfClosingTagToken {
+			tag := tokens.Token()
+			if rewriteAssetAttributes(&tag, manifest, basePath, document) {
+				out.WriteString(source[copied:offset])
+				out.WriteString(tag.String())
+				copied = end
+			}
+		}
+		offset = end
+	}
+	if copied == 0 {
+		return source
+	}
+	out.WriteString(source[copied:])
+	return out.String()
 }
 
-// rewriteHTML points asset references at their fingerprinted names.
-// basePath is the base_url path, such as "/blog", that site-relative
-// references start with.
-func rewriteHTML(html string, manifest Manifest, basePath, document string) string {
-	if len(manifest) == 0 {
-		return html
+func rewriteAssetAttributes(tag *html.Token, manifest Manifest, basePath, document string) bool {
+	changed := false
+	for i, attr := range tag.Attr {
+		var replacement string
+		var ok bool
+		switch {
+		case tag.Data == "link" && attr.Key == "href",
+			(tag.Data == "script" || tag.Data == "img" || tag.Data == "source") && attr.Key == "src":
+			replacement, ok = lookupManifest(manifest, attr.Val, basePath, document)
+		case (tag.Data == "img" || tag.Data == "source") && attr.Key == "srcset":
+			replacement, ok = rewriteSrcset(attr.Val, manifest, basePath, document)
+		}
+		if ok {
+			tag.Attr[i].Val = replacement
+			changed = true
+		}
 	}
-
-	for _, rp := range rewritePatterns {
-		html = rp.pattern.ReplaceAllStringFunc(html, func(match string) string {
-			submatches := rp.pattern.FindStringSubmatch(match)
-			if len(submatches) < 2 {
-				return match
-			}
-			for _, idx := range rp.attrs {
-				if idx >= len(submatches) {
-					continue
-				}
-				original := submatches[idx]
-				mapped, ok := lookupManifest(manifest, original, basePath, document)
-				if ok {
-					return strings.Replace(match, original, mapped, 1)
-				}
-				if rewritten, changed := rewriteSrcset(original, manifest, basePath, document); changed {
-					return strings.Replace(match, original, rewritten, 1)
-				}
-			}
-			return match
-		})
-	}
-
-	return html
+	return changed
 }
 
 func lookupManifest(manifest Manifest, value, basePath, document string) (string, bool) {
+	value = strings.TrimSpace(value)
 	if route.IsAbsoluteURL(value) {
 		return "", false
 	}
@@ -62,44 +66,76 @@ func lookupManifest(manifest Manifest, value, basePath, document string) (string
 	if ref == "" {
 		return "", false
 	}
+	var target string
 	if strings.HasPrefix(ref, "/") {
-		prefix := basePath + "/"
-		target, ok := strings.CutPrefix(ref, prefix)
+		var ok bool
+		target, ok = strings.CutPrefix(ref, basePath+"/")
 		if !ok {
 			return "", false
 		}
-		mapped, ok := manifest[target]
-		return prefix + mapped + suffix, ok
+	} else {
+		target = path.Join(path.Dir(document), ref)
 	}
-
-	target := path.Join(path.Dir(document), ref)
-	mapped, ok := manifest[target]
+	target, err := url.PathUnescape(target)
+	if err != nil {
+		return "", false
+	}
+	mapped, ok := manifest[path.Clean(target)]
 	if !ok {
 		return "", false
 	}
-	return ref[:strings.LastIndex(ref, "/")+1] + path.Base(mapped) + suffix, true
+	// Hashed files live next to their originals, so keep the reference's
+	// directory syntax and escape only the substituted filename.
+	return ref[:strings.LastIndex(ref, "/")+1] + url.PathEscape(path.Base(mapped)) + suffix, true
 }
 
 func rewriteSrcset(srcset string, manifest Manifest, basePath, document string) (string, bool) {
-	parts := strings.Split(srcset, ",")
-	changed := false
-	for i, part := range parts {
-		trimmed := strings.TrimSpace(part)
-		if trimmed == "" {
+	var out strings.Builder
+	copied := 0
+	for i := 0; i < len(srcset); {
+		if srcsetSpace(srcset[i]) || srcset[i] == ',' {
+			i++
 			continue
 		}
-		fields := strings.Fields(trimmed)
-		if len(fields) == 0 {
+		start := i
+		for i < len(srcset) && !srcsetSpace(srcset[i]) {
+			i++
+		}
+		// Commas within a URL are significant, including in data URLs.
+		end := i
+		for end > start && srcset[end-1] == ',' {
+			end--
+		}
+		if mapped, ok := lookupManifest(manifest, srcset[start:end], basePath, document); ok {
+			out.WriteString(srcset[copied:start])
+			out.WriteString(mapped)
+			copied = end
+		}
+		if end < i {
 			continue
 		}
-		if mapped, ok := lookupManifest(manifest, fields[0], basePath, document); ok {
-			fields[0] = mapped
-			parts[i] = strings.Join(fields, " ")
-			changed = true
+		// Skip this candidate's descriptors up to the next top-level comma.
+		depth := 0
+		for i < len(srcset) {
+			ch := srcset[i]
+			i++
+			if ch == ',' && depth == 0 {
+				break
+			}
+			if ch == '(' {
+				depth++
+			} else if ch == ')' && depth > 0 {
+				depth--
+			}
 		}
 	}
-	if !changed {
+	if copied == 0 {
 		return srcset, false
 	}
-	return strings.Join(parts, ", "), true
+	out.WriteString(srcset[copied:])
+	return out.String(), true
+}
+
+func srcsetSpace(ch byte) bool {
+	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'
 }
