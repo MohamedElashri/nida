@@ -53,7 +53,7 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.Im
 
 	pathLookup := buildPathLookup(pages, sections, cfg)
 	if cfg.Diagnostics.Enabled {
-		if err := diagnostics.Check(siteRoot, cfg, pages, sections, pathLookup); err != nil {
+		if err := diagnostics.Check(cfg, pages, sections, pathLookup); err != nil {
 			return State{}, err
 		}
 	}

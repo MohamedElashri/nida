@@ -3,8 +3,6 @@ package diagnostics
 import (
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -12,13 +10,13 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
+	"golang.org/x/net/html"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
+	"github.com/MohamedElashri/nida/internal/htmlrefs"
 	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/route"
-	"github.com/MohamedElashri/nida/internal/safepath"
-	"github.com/MohamedElashri/nida/internal/themes"
 )
 
 type Issue struct {
@@ -44,47 +42,19 @@ func (e Error) Error() string {
 	return b.String()
 }
 
-func Check(siteRoot string, cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup markdown.PathLookup) error {
-	absSiteRoot, err := filepath.Abs(siteRoot)
-	if err != nil {
-		return fmt.Errorf("resolve site root: %w", err)
-	}
-	contentRoot, err := safepath.Join(absSiteRoot, cfg.ContentDir)
-	if err != nil {
-		return fmt.Errorf("resolve content dir: %w", err)
-	}
-	staticRoot, err := safepath.Join(absSiteRoot, cfg.StaticDir)
-	if err != nil {
-		return fmt.Errorf("resolve static dir: %w", err)
-	}
-
-	// Images resolve against the site's static directory, then its
-	// themes', as static files are copied.
-	staticRoots := []string{staticRoot}
-	themeStatic, err := themes.Dirs(absSiteRoot, cfg, "static")
-	if err != nil {
-		return err
-	}
-	for i := len(themeStatic) - 1; i >= 0; i-- {
-		staticRoots = append(staticRoots, themeStatic[i])
-	}
-
-	checker := checker{
-		contentRoot: contentRoot,
-		staticRoots: staticRoots,
-		lookup:      lookup,
-	}
+func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup markdown.PathLookup) error {
+	checker := checker{lookup: lookup}
 	for _, page := range pages {
 		if page.Draft && !cfg.Drafts {
 			continue
 		}
-		checker.checkDocument(page.RelativePath, page.SourcePath, page.BodyMarkdown)
+		checker.checkDocument(page.RelativePath, page.BodyMarkdown)
 	}
 	for _, section := range sections {
 		if section.Draft && !cfg.Drafts {
 			continue
 		}
-		checker.checkDocument(section.RelativePath, section.SourcePath, section.BodyMarkdown)
+		checker.checkDocument(section.RelativePath, section.BodyMarkdown)
 	}
 
 	if len(checker.issues) == 0 {
@@ -100,14 +70,12 @@ func Check(siteRoot string, cfg config.SiteConfig, pages []content.Page, section
 }
 
 type checker struct {
-	contentRoot string
-	staticRoots []string
-	lookup      markdown.PathLookup
-	issues      []Issue
+	lookup markdown.PathLookup
+	issues []Issue
 }
 
-func (c *checker) checkDocument(relativePath, sourcePath, body string) {
-	if strings.TrimSpace(body) == "" || strings.TrimSpace(sourcePath) == "" {
+func (c *checker) checkDocument(relativePath, body string) {
+	if strings.TrimSpace(body) == "" {
 		return
 	}
 
@@ -121,9 +89,7 @@ func (c *checker) checkDocument(relativePath, sourcePath, body string) {
 		case *ast.Link:
 			c.checkInternalReference(relativePath, string(n.Destination))
 		case *ast.Image:
-			destination := string(n.Destination)
-			c.checkInternalReference(relativePath, destination)
-			c.checkImageAsset(relativePath, sourcePath, destination)
+			c.checkInternalReference(relativePath, string(n.Destination))
 		}
 		return ast.WalkContinue, nil
 	})
@@ -145,73 +111,47 @@ func (c *checker) checkInternalReference(relativePath, destination string) {
 	c.add(relativePath, fmt.Sprintf("broken internal link %q", destination))
 }
 
-func (c *checker) checkImageAsset(relativePath, sourcePath, destination string) {
-	target := strings.TrimSpace(destination)
-	if target == "" || strings.HasPrefix(target, "@/") || route.IsAbsoluteURL(target) || strings.HasPrefix(target, "#") {
-		return
-	}
-	target, _ = route.SplitSuffix(target)
-	if unescaped, err := url.PathUnescape(target); err == nil {
-		// Markdown links percent-encode spaces and other characters.
-		target = unescaped
-	}
-	if target == "" {
-		return
-	}
-
-	var path string
-	if strings.HasPrefix(target, "/") {
-		rel := strings.TrimPrefix(target, "/")
-		path = filepath.Join(c.staticRoots[0], filepath.FromSlash(rel))
-		for _, root := range c.staticRoots {
-			candidate := filepath.Join(root, filepath.FromSlash(rel))
-			if _, err := os.Stat(candidate); err == nil {
-				path = candidate
+// CheckImages validates the local image URLs in rendered HTML against the
+// files registered by the output plan.
+func CheckImages(site, document *url.URL, source string, hasFile func(string) bool) []Issue {
+	base := htmlrefs.DocumentBase(source, document)
+	tokens := html.NewTokenizer(strings.NewReader(source))
+	var issues []Issue
+	seen := map[string]bool{}
+	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
+		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+			continue
+		}
+		token := tokens.Token()
+		if token.Data != "img" {
+			continue
+		}
+		for _, attribute := range token.Attr {
+			if attribute.Key != "src" {
+				continue
+			}
+			value := strings.TrimSpace(attribute.Val)
+			if value == "" || seen[value] {
 				break
 			}
+			seen[value] = true
+			ref, err := url.Parse(value)
+			if err != nil {
+				issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("invalid image URL %q", value)})
+				break
+			}
+			if ref.Path == "" {
+				break
+			}
+			if target, local := htmlrefs.OutputPath(site, base.ResolveReference(ref)); local && !hasFile(target) {
+				issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("missing image asset %q (output %q)", value, target)})
+			}
+			break
 		}
-	} else {
-		path = filepath.Join(filepath.Dir(sourcePath), filepath.FromSlash(target))
 	}
-	if pathEscapes(path, append([]string{c.contentRoot}, c.staticRoots...)...) {
-		c.add(relativePath, fmt.Sprintf("image path escapes site content/static roots: %q", destination))
-		return
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			c.add(relativePath, fmt.Sprintf("missing image asset %q", destination))
-			return
-		}
-		c.add(relativePath, fmt.Sprintf("cannot inspect image asset %q: %v", destination, err))
-		return
-	}
-	if info.IsDir() {
-		c.add(relativePath, fmt.Sprintf("image asset points to a directory: %q", destination))
-	}
+	return issues
 }
 
 func (c *checker) add(path, message string) {
 	c.issues = append(c.issues, Issue{Path: path, Message: message})
-}
-
-func pathEscapes(path string, roots ...string) bool {
-	cleanPath, err := filepath.Abs(path)
-	if err != nil {
-		return true
-	}
-	for _, root := range roots {
-		if root == "" {
-			continue
-		}
-		cleanRoot, err := filepath.Abs(root)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(cleanRoot, cleanPath)
-		if err == nil && !safepath.Escapes(rel) {
-			return false
-		}
-	}
-	return true
 }

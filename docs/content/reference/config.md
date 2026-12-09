@@ -255,7 +255,7 @@ enabled = false
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `diagnostics.enabled` | boolean | `false` | Check content before rendering and fail builds for broken `@/` internal links or missing Markdown image assets. |
+| `diagnostics.enabled` | boolean | `false` | Fail builds for broken `@/` internal links or local image URLs that have no file in the output plan. |
 
 ## Server
 
