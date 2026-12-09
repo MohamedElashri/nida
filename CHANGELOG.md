@@ -2,6 +2,19 @@
 
 All notable changes to Nida are documented here.
 
+## [0.8.7] - 2026-12-09
+
+### Security
+* Hardened filesystem boundaries for source files and previews. External link requests use public destinations by default. Use `--allow-private-links` for trusted private links.
+
+### Fixed
+* Builds stage their output and recover interrupted publishing, preserving the last successful site.
+* Live previews pick up edits during builds, follow external config changes, and remove obsolete routes and assets.
+* Fingerprinted asset URLs preserve query strings and fragments. Bundle HTML stays intact, and resized images are written to the output tree.
+
+### Changed
+* `static_dir` must point to a dedicated subdirectory.
+
 ## [0.8.6] - 2026-12-05
 
 ### Security
