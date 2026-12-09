@@ -24,8 +24,8 @@ func NewPlan(stage *os.Root) *Plan {
 	return &Plan{stage: stage, files: map[string]string{}, dirs: map[string]string{}}
 }
 
-func CheckPlan(siteRoot string, cfg config.SiteConfig) (*Plan, error) {
-	if _, err := outputDirectory(siteRoot, cfg); err != nil {
+func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan, error) {
+	if _, err := publicationDestination(siteRoot, cfg, configPath); err != nil {
 		return nil, err
 	}
 	return NewPlan(nil), nil

@@ -295,3 +295,11 @@ func CopyFile(srcRoot, src, dstRoot, dst string) error {
 	}
 	return nil
 }
+
+const PublicationStatePrefix = ".nida-build-"
+
+// PublicationStatePath is the reserved sibling containing a site's staging
+// tree and recovery data. Callers must still validate access to this path.
+func PublicationStatePath(output string) string {
+	return filepath.Join(filepath.Dir(output), PublicationStatePrefix+filepath.Base(output))
+}

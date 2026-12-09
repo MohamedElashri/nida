@@ -16,12 +16,12 @@ import (
 // Publish builds a replacement tree on the output filesystem. The lock is
 // released by the OS if the process exits, and the next publisher can recover
 // either side of an interrupted promotion.
-func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string) error) error {
+func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate func(*Plan, string) error) error {
 	absRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return err
 	}
-	target, err := outputDirectory(absRoot, cfg)
+	target, err := publicationDestination(absRoot, cfg, configPath)
 	if err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string
 		return err
 	}
 	defer root.Close()
-	state := publicationState(out)
+	state := safepath.PublicationStatePath(out)
 	lockPath := filepath.Join(absRoot, state, "lock")
 	if err := safepath.EnsureNoSymlinkPath(absRoot, lockPath); err != nil {
 		return err
@@ -43,14 +43,11 @@ func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string
 	if err := root.MkdirAll(state, 0o700); err != nil {
 		return err
 	}
-	if info, err := root.Lstat(filepath.Join(state, "lock")); err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("publication lock %q must be a regular file", lockPath)
-		}
-	} else if !os.IsNotExist(err) {
+	lockFile := filepath.Join(state, "lock")
+	if err := preparePublicationLock(root, lockFile); err != nil {
 		return err
 	}
-	lock := flock.New(lockPath, flock.SetPermissions(0o600))
+	lock := flock.New(lockPath, flock.SetFlag(os.O_RDWR))
 	defer lock.Close()
 	locked, err := lock.TryLock()
 	if err != nil {
@@ -102,7 +99,6 @@ func Publish(siteRoot string, cfg config.SiteConfig, generate func(*Plan, string
 	return nil
 }
 
-const publicationPrefix = ".nida-build-"
 const publicationMarker = "nida publication v1\n"
 
 func claimPublicationState(root *os.Root, state string) error {
@@ -145,15 +141,80 @@ func claimPublicationState(root *os.Root, state string) error {
 
 func reservedPublicationPath(path string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.HasPrefix(strings.ToLower(part), publicationPrefix) {
+		if strings.HasPrefix(strings.ToLower(part), safepath.PublicationStatePrefix) {
 			return true
 		}
 	}
 	return false
 }
 
-func publicationState(out string) string {
-	return filepath.Join(filepath.Dir(out), publicationPrefix+filepath.Base(out))
+// The publication journal is reserved separately from the output tree.
+// Check both before allowing recovery to move or discard either directory.
+func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath string) (string, error) {
+	target, err := outputDirectory(siteRoot, cfg)
+	if err != nil {
+		return "", err
+	}
+	state := safepath.PublicationStatePath(target)
+	absRoot, err := filepath.Abs(siteRoot)
+	if err != nil {
+		return "", err
+	}
+	insideState := func(candidate, state string) bool {
+		rel, err := filepath.Rel(strings.ToLower(state), strings.ToLower(candidate))
+		return err == nil && !safepath.Escapes(rel)
+	}
+	for _, source := range []struct{ field, path string }{
+		{"content_dir", cfg.ContentDir}, {"template_dir", cfg.TemplateDir},
+		{"static_dir", cfg.StaticDir}, {"themes_dir", cfg.ThemesDir}, {"data_dir", cfg.DataDir},
+	} {
+		candidate, err := safepath.Join(absRoot, source.path)
+		if err != nil {
+			return "", err
+		}
+		if insideState(candidate, state) {
+			return "", fmt.Errorf("%s %q overlaps publication state %q", source.field, source.path, state)
+		}
+	}
+	if configPath != "" {
+		configPath, err = filepath.Abs(configPath)
+		if err != nil {
+			return "", err
+		}
+		canonicalConfig, err := filepath.EvalSymlinks(configPath)
+		if err != nil {
+			return "", fmt.Errorf("resolve selected config: %w", err)
+		}
+		canonicalParent, err := filepath.EvalSymlinks(filepath.Dir(state))
+		if os.IsNotExist(err) {
+			canonicalParent = filepath.Dir(state)
+		} else if err != nil {
+			return "", fmt.Errorf("resolve publication parent: %w", err)
+		}
+		canonicalState := filepath.Join(canonicalParent, filepath.Base(state))
+		if insideState(configPath, state) || insideState(canonicalConfig, canonicalState) {
+			return "", fmt.Errorf("selected config %q overlaps publication state %q", configPath, state)
+		}
+	}
+	return target, nil
+}
+
+func preparePublicationLock(root *os.Root, path string) error {
+	file, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		return file.Close()
+	}
+	if !os.IsExist(err) {
+		return err
+	}
+	info, err := root.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("publication lock %q must be a regular file", path)
+	}
+	return nil
 }
 
 func recoverPublication(root *os.Root, out, previous string) error {

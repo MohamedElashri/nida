@@ -32,7 +32,9 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 		if d.IsDir() {
 			return nil
 		}
-		if !strings.HasSuffix(path, ".html") {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".html", ".htm", ".xhtml", ".shtml":
+		default:
 			return nil
 		}
 
