@@ -11,6 +11,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/diagnostics"
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
+	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/route"
 )
 
@@ -65,7 +66,7 @@ func checkPublishedImages(result buildResult, plan *output.Plan) error {
 		if err != nil {
 			return err
 		}
-		issues = append(issues, diagnostics.CheckImages(base, location, page.Content, plan.HasFile)...)
+		issues = append(issues, diagnostics.CheckImages(base, location, page.Content, plan.HasFile, page.URL == render.NotFoundURL)...)
 	}
 	if len(issues) > 0 {
 		return diagnostics.Error{Issues: issues}

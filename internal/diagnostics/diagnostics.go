@@ -113,40 +113,54 @@ func (c *checker) checkInternalReference(relativePath, destination string) {
 
 // CheckImages validates the local image URLs in rendered HTML against the
 // files registered by the output plan.
-func CheckImages(site, document *url.URL, source string, hasFile func(string) bool) []Issue {
-	base := htmlrefs.DocumentBase(source, document)
+func CheckImages(site, document *url.URL, source string, hasFile func(string) bool, errorPage bool) []Issue {
+	base := document
+	baseReference := htmlrefs.BaseReference(source)
+	if baseReference != nil {
+		base = document.ResolveReference(baseReference)
+	}
 	tokens := html.NewTokenizer(strings.NewReader(source))
 	var issues []Issue
 	seen := map[string]bool{}
+	check := func(value string) {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			return
+		}
+		seen[value] = true
+		ref, err := url.Parse(value)
+		if err != nil {
+			issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("invalid image URL %q", value)})
+			return
+		}
+		if ref.Path == "" {
+			return
+		}
+		if errorPage && htmlrefs.IsDocumentRelative(baseReference) && htmlrefs.IsDocumentRelative(ref) {
+			issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("404 image URL %q needs a root-relative or absolute URL", value)})
+			return
+		}
+		if target, local := htmlrefs.OutputPath(site, base.ResolveReference(ref)); local && !hasFile(target) {
+			issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("missing image asset %q (output %q)", value, target)})
+		}
+	}
 	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
 		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
 			continue
 		}
 		token := tokens.Token()
-		if token.Data != "img" {
+		if token.Data != "img" && token.Data != "source" {
 			continue
 		}
-		for _, attribute := range token.Attr {
-			if attribute.Key != "src" {
-				continue
+		for _, attr := range token.Attr {
+			switch {
+			case token.Data == "img" && attr.Key == "src":
+				check(attr.Val)
+			case attr.Key == "srcset":
+				for start, end := range htmlrefs.SrcsetURLs(attr.Val) {
+					check(attr.Val[start:end])
+				}
 			}
-			value := strings.TrimSpace(attribute.Val)
-			if value == "" || seen[value] {
-				break
-			}
-			seen[value] = true
-			ref, err := url.Parse(value)
-			if err != nil {
-				issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("invalid image URL %q", value)})
-				break
-			}
-			if ref.Path == "" {
-				break
-			}
-			if target, local := htmlrefs.OutputPath(site, base.ResolveReference(ref)); local && !hasFile(target) {
-				issues = append(issues, Issue{Path: document.Path, Message: fmt.Sprintf("missing image asset %q (output %q)", value, target)})
-			}
-			break
 		}
 	}
 	return issues
