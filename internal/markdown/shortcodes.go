@@ -414,14 +414,9 @@ func (c codeSpans) skip(pos int) int {
 	return pos + 1
 }
 
-// literalRanges augments the inline and fence scan with Goldmark's source
-// positions for indented code, nested fences, and HTML comments.
+// literalRanges derives protected shortcode positions from the Markdown parser.
 func literalRanges(source string) codeSpans {
-	spans := codeRanges(source)
-	if !strings.ContainsAny(source, "\n\t<") {
-		return spans
-	}
-
+	var spans codeSpans
 	markdown := []byte(source)
 	engine := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote))
 	doc := engine.Parser().Parse(text.NewReader(markdown))
@@ -435,8 +430,19 @@ func literalRanges(source string) codeSpans {
 			return ast.WalkContinue, nil
 		}
 		switch n := node.(type) {
-		case *ast.CodeBlock, *ast.FencedCodeBlock:
-			add(node.Lines())
+		case *ast.CodeBlock:
+			add(n.Lines())
+		case *ast.FencedCodeBlock:
+			add(n.Lines())
+			if n.Info != nil {
+				spans = append(spans, [2]int{n.Info.Segment.Start, n.Info.Segment.Stop})
+			}
+		case *ast.CodeSpan:
+			for child := n.FirstChild(); child != nil; child = child.NextSibling() {
+				if code, ok := child.(*ast.Text); ok {
+					spans = append(spans, [2]int{code.Segment.Start, code.Segment.Stop})
+				}
+			}
 		case *ast.HTMLBlock:
 			if n.HTMLBlockType == ast.HTMLBlockType2 {
 				add(n.Lines())
@@ -464,41 +470,6 @@ func literalRanges(source string) codeSpans {
 	return merged
 }
 
-func codeRanges(source string) codeSpans {
-	var spans codeSpans
-	fenceChar, fenceLen, fenceStart := byte(0), 0, 0
-	textStart := 0
-
-	for lineStart := 0; lineStart < len(source); {
-		lineEnd := strings.IndexByte(source[lineStart:], '\n')
-		if lineEnd < 0 {
-			lineEnd = len(source)
-		} else {
-			lineEnd += lineStart + 1
-		}
-		line := strings.TrimLeft(source[lineStart:lineEnd], " ")
-		indent := lineEnd - lineStart - len(line)
-
-		if fenceChar == 0 {
-			if n := fenceRun(line); n >= 3 && indent < 4 {
-				spans = append(spans, inlineCodeRanges(source, textStart, lineStart)...)
-				fenceChar, fenceLen, fenceStart = line[0], n, lineStart
-			}
-		} else if n := fenceRun(line); n >= fenceLen && line[0] == fenceChar && strings.TrimSpace(line[n:]) == "" {
-			spans = append(spans, [2]int{fenceStart, lineEnd})
-			fenceChar = 0
-			textStart = lineEnd
-		}
-		lineStart = lineEnd
-	}
-	if fenceChar != 0 {
-		spans = append(spans, [2]int{fenceStart, len(source)})
-	} else {
-		spans = append(spans, inlineCodeRanges(source, textStart, len(source))...)
-	}
-	return spans
-}
-
 func fenceRun(line string) int {
 	if line == "" || (line[0] != '`' && line[0] != '~') {
 		return 0
@@ -508,45 +479,6 @@ func fenceRun(line string) int {
 		n++
 	}
 	return n
-}
-
-// inlineCodeRanges finds `code` spans: a backtick run closed by a run of the
-// same length.
-func inlineCodeRanges(source string, start, end int) codeSpans {
-	var spans codeSpans
-	for i := start; i < end; {
-		if source[i] != '`' {
-			i++
-			continue
-		}
-		n := 0
-		for i+n < end && source[i+n] == '`' {
-			n++
-		}
-		closeAt := -1
-		for j := i + n; j < end; {
-			if source[j] != '`' {
-				j++
-				continue
-			}
-			m := 0
-			for j+m < end && source[j+m] == '`' {
-				m++
-			}
-			if m == n {
-				closeAt = j + m
-				break
-			}
-			j += m
-		}
-		if closeAt < 0 {
-			i += n
-			continue
-		}
-		spans = append(spans, [2]int{i, closeAt})
-		i = closeAt
-	}
-	return spans
 }
 
 func renderShortcodeBody(source string, cfg config.SiteConfig, env Env) (string, error) {
