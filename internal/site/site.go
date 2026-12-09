@@ -16,6 +16,7 @@ import (
 	routes "github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/shortcodes"
 	"github.com/MohamedElashri/nida/internal/taxonomies"
+	"github.com/MohamedElashri/nida/internal/templates"
 )
 
 type State struct {
@@ -35,6 +36,10 @@ type SiteIndex struct {
 }
 
 func Load(siteRoot string, cfg config.SiteConfig) (State, error) {
+	return LoadWithImages(siteRoot, cfg, nil)
+}
+
+func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *templates.ImageOutputs) (State, error) {
 	pages, sections, err := content.Discover(siteRoot, cfg)
 	if err != nil {
 		return State{}, err
@@ -52,7 +57,7 @@ func Load(siteRoot string, cfg config.SiteConfig) (State, error) {
 		}
 	}
 
-	codes, err := shortcodes.Load(siteRoot, cfg)
+	codes, err := shortcodes.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return State{}, err
 	}

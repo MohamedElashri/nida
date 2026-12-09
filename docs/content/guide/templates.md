@@ -298,7 +298,7 @@ On top of Go's built-in template functions, Nida provides:
 | `asset`, `assetURL` | `asset "style.css"` | URL for a static file, with the base path and fingerprint applied. |
 | `imageSrcset`, `imagePresetSrcset`, `imagePresetSizes` | | Responsive image attributes, described above. |
 | `imageVariant` | `imageVariant "images/hero.jpg" 768` | URL of one pipeline width variant, `images/hero.768w.jpg`. |
-| `resizeImage` | `resizeImage "images/hero.jpg" 400 300 "png"` | Resize to exact dimensions and return the URL. The file is cached in `static/processed_images/`; the format is `jpg`, `png`, or `gif` (anything else becomes `jpg`), or empty to keep the source format. |
+| `resizeImage` | `resizeImage "images/hero.jpg" 400 300 "png"` | Resize to exact dimensions and return the URL. The build publishes the derivative under `processed_images/` with a filename based on the source bytes and resize settings; the format is `jpg`, `png`, or `gif` (anything else becomes `jpg`), or empty to keep the source format. |
 | `readFile` | `readFile "static/logo.svg"` | Read a file from the content, template, or static directories, or from a theme's `templates/` or `static/`. |
 | `unsafeHTML`, `unsafeCSS` | `unsafeHTML .Page.BodyHTML` | Mark trusted strings as HTML or CSS. `safeHTML` and `safeCSS` are older names. |
 

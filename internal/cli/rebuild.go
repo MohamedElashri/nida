@@ -16,6 +16,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/searchindex"
 	"github.com/MohamedElashri/nida/internal/site"
 	"github.com/MohamedElashri/nida/internal/sitemap"
+	"github.com/MohamedElashri/nida/internal/templates"
 )
 
 func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error) {
@@ -31,15 +32,16 @@ func rebuildSite(opts commandOptions, previous buildResult) (buildResult, error)
 }
 
 func renderBuildState(siteRoot string, cfg config.SiteConfig, path string) (buildResult, error) {
-	state, err := site.Load(siteRoot, cfg)
+	images := new(templates.ImageOutputs)
+	state, err := site.LoadWithImages(siteRoot, cfg, images)
 	if err != nil {
 		return buildResult{}, err
 	}
-	pages, err := render.RenderSite(siteRoot, cfg, state)
+	pages, err := render.RenderSiteWithImages(siteRoot, cfg, state, images)
 	if err != nil {
 		return buildResult{}, err
 	}
-	return buildResult{cfg: cfg, path: path, state: state, pages: pages}, nil
+	return buildResult{cfg: cfg, path: path, state: state, pages: pages, images: images}, nil
 }
 
 // buildArtifactList is the migration preflight inventory. The migration

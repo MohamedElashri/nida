@@ -22,6 +22,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/scaffold"
 	"github.com/MohamedElashri/nida/internal/server"
 	"github.com/MohamedElashri/nida/internal/site"
+	"github.com/MohamedElashri/nida/internal/templates"
 	"github.com/MohamedElashri/nida/internal/watcher"
 )
 
@@ -46,10 +47,11 @@ type initOptions struct {
 }
 
 type buildResult struct {
-	cfg   config.SiteConfig
-	path  string
-	state site.State
-	pages []render.Page
+	cfg    config.SiteConfig
+	path   string
+	state  site.State
+	pages  []render.Page
+	images *templates.ImageOutputs
 }
 
 func run(stdout, stderr io.Writer, args []string) int {
@@ -375,6 +377,7 @@ func buildAndPublish(siteRoot string, cfg config.SiteConfig, path string) (build
 	if err := publishSite(siteRoot, result); err != nil {
 		return buildResult{}, err
 	}
+	result.images = nil
 	return result, nil
 }
 

@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -821,5 +824,68 @@ func TestRebuildPublishesFreshAssetTree(t *testing.T) {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("obsolete output %q survives: %v", file, err)
 		}
+	}
+}
+
+func TestTemplateImagesArePublishedWithoutChangingSources(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	write := func(name string, data []byte) {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeImage := func(red uint8) {
+		t.Helper()
+		img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+		img.Set(0, 0, color.RGBA{R: red, A: 255})
+		var out bytes.Buffer
+		if err := png.Encode(&out, img); err != nil {
+			t.Fatal(err)
+		}
+		write("static/fixture.png", out.Bytes())
+	}
+	writeImage(64)
+	write("templates/index.html", []byte(`{{ define "index" }}<img src="{{ resizeImage "fixture.png" 2 2 "png" }}">{{ end }}`))
+	write("templates/shortcodes/portrait.html", []byte(`<img src="{{ resizeImage "fixture.png" 3 3 "png" }}">`))
+	write("content/posts/portrait.md", []byte("+++\ntitle = \"Portrait\"\n+++\n{{< portrait />}}\n"))
+
+	if code := run(stdout, stderr, []string{"check", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for _, name := range []string{"static/processed_images", "public"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("check created %s: %v", name, err)
+		}
+	}
+	opts := commandOptions{siteRoot: dir}
+	previous, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := filepath.Glob(filepath.Join(dir, "public", "processed_images", "*.png"))
+	if err != nil || len(outputs) != 2 {
+		t.Fatalf("expected page and shortcode derivatives, got %v (%v)", outputs, err)
+	}
+	writeImage(192)
+	if _, err := rebuildSite(opts, previous); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range outputs {
+		if _, err := os.Stat(old); !os.IsNotExist(err) {
+			t.Errorf("stale derivative still exists: %s (%v)", old, err)
+		}
+	}
+	fresh, err := filepath.Glob(filepath.Join(dir, "public", "processed_images", "*.png"))
+	if err != nil || len(fresh) != 2 {
+		t.Fatalf("expected both derivatives after the source changed, got %v (%v)", fresh, err)
 	}
 }

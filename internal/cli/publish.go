@@ -31,6 +31,9 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan) (pipeline.
 	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit); err != nil {
 		return nil, err
 	}
+	if err := result.images.Emit(plan.Emit); err != nil {
+		return nil, err
+	}
 	return manifest, nil
 }
 
