@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"golang.org/x/net/html"
 )
 
 type Instance struct {
@@ -245,15 +246,23 @@ func serveNotFound(w http.ResponseWriter, r *http.Request, files noSymlinkFS, in
 
 func injectReloadSnippet(body []byte, basePath string) []byte {
 	snippet := []byte(`<script src="` + basePath + `/_nida/livereload.js"></script>`)
-	closingTag := []byte("</body>")
-	for index := bytes.LastIndexByte(body, '<'); index >= 0; index = bytes.LastIndexByte(body[:index], '<') {
-		if len(body)-index < len(closingTag) || !bytes.EqualFold(body[index:index+len(closingTag)], closingTag) {
-			continue
+	tokens := html.NewTokenizer(bytes.NewReader(body))
+	offset, templateDepth := 0, 0
+	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
+		size := len(tokens.Raw())
+		name, _ := tokens.TagName()
+		switch {
+		case kind == html.StartTagToken && string(name) == "template":
+			templateDepth++
+		case kind == html.EndTagToken && string(name) == "template" && templateDepth > 0:
+			templateDepth--
+		case kind == html.EndTagToken && string(name) == "body" && templateDepth == 0:
+			out := make([]byte, 0, len(body)+len(snippet))
+			out = append(out, body[:offset]...)
+			out = append(out, snippet...)
+			return append(out, body[offset:]...)
 		}
-		out := make([]byte, 0, len(body)+len(snippet))
-		out = append(out, body[:index]...)
-		out = append(out, snippet...)
-		return append(out, body[index:]...)
+		offset += size
 	}
 	return append(body, snippet...)
 }

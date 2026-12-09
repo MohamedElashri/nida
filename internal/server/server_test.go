@@ -245,3 +245,11 @@ func TestPreviewResponseStreamsUnchangedContent(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveReloadIgnoresBodyEndTextInComment(t *testing.T) {
+	body := "<body>Hello</BODY ><!-- an example: </body> -->"
+	want := "<body>Hello<script src=\"/_nida/livereload.js\"></script></BODY ><!-- an example: </body> -->"
+	if got := string(injectReloadSnippet([]byte(body), "")); got != want {
+		t.Fatalf("reload insertion = %q, want %q", got, want)
+	}
+}
