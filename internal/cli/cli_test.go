@@ -719,6 +719,42 @@ func TestBuildRefusesBundleResourceClash(t *testing.T) {
 	}
 }
 
+func TestBuildRootContentDoesNotDiscoverPreviousOutput(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.Replace(raw, []byte(`content_dir = "content"`), []byte(`content_dir = "."`), 1)
+	raw = bytes.Replace(raw, []byte("[diagnostics]\nenabled = true"), []byte("[diagnostics]\nenabled = false"), 1)
+	if err := os.WriteFile(configPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "static", "reference.md"), []byte("+++\ntitle = \"Reference\"\n+++\nA static file.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := commandOptions{siteRoot: dir}
+	first, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.pages) != len(first.pages) {
+		t.Fatalf("the second build discovered its output: rendered %d pages, first build rendered %d", len(second.pages), len(first.pages))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public", "reference.md")); err != nil {
+		t.Fatalf("expected the Markdown file to be copied as static output: %v", err)
+	}
+}
+
 func TestOutputCollisionKeepsPreviousBuild(t *testing.T) {
 	dir := t.TempDir()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}

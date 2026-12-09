@@ -31,7 +31,7 @@ Nida warns about keys it does not recognize, for example `warning: unknown confi
 | `description` | string | empty | Site description used by templates and generated metadata. |
 | `language` | string | `en` | Site language. Also used for document direction detection. |
 | `author` | string | empty | Site author. |
-| `content_dir` | string | `content` | Directory containing Markdown content. |
+| `content_dir` | string | `content` | Directory containing Markdown content. Generated output and its staging directory are excluded from content discovery. |
 | `template_dir` | string | `templates` | Directory containing site templates. |
 | `static_dir` | string | `static` | Directory containing static assets, relative to the site root. Use a dedicated subdirectory. |
 | `output_dir` | string | `public` | Directory where generated output is written. Keep it separate from source directories and the selected config file. |
