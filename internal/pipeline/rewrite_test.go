@@ -45,7 +45,7 @@ func TestRewriteHTMLRewritesFontPreload(t *testing.T) {
 	}
 
 	got := rewriteHTML(`<link rel="preload" href="/fonts/site.woff2" as="font" type="font/woff2" crossorigin>`, manifest, "", "index.html")
-	want := `<link rel="preload" href="/fonts/site.12345678.woff2" as="font" type="font/woff2" crossorigin>`
+	want := `<link rel="preload" href="/fonts/site.12345678.woff2" as="font" type="font/woff2" crossorigin="">`
 	if got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
 	}
@@ -81,6 +81,24 @@ func TestRewriteHTMLResolvesReferencesFromTheirDocument(t *testing.T) {
 	html := `<link href="site.css"><link href="../../site.css"><img src="../images/cover.jpg">`
 	want := `<link href="site.css"><link href="../../site.root.css"><img src="../images/cover.hashed.jpg">`
 	if got := rewriteHTML(html, manifest, "", "posts/example/index.html"); got != want {
+		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteHTMLHandlesQuotedURLsAndPreservesRawText(t *testing.T) {
+	manifest := Manifest{"css/theme color.css": "css/theme color.12345678.css"}
+	source := `<LINK href='/css/theme%20color.css?v=1&amp;size=2#dark' data-href="/css/theme%20color.css"><script>const sample = '<link href="/css/theme%20color.css">';</script><!-- <link href="/css/theme%20color.css"> -->`
+	want := `<link href="/css/theme%20color.12345678.css?v=1&amp;size=2#dark" data-href="/css/theme%20color.css"><script>const sample = '<link href="/css/theme%20color.css">';</script><!-- <link href="/css/theme%20color.css"> -->`
+	if got := rewriteHTML(source, manifest, "", "index.html"); got != want {
+		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteHTMLPreservesSrcsetDataURLsAndDelimiters(t *testing.T) {
+	manifest := Manifest{"photo.webp": "photo.12345678.webp"}
+	source := `<img srcset="data:image/gif;base64,abc 1x,  photo.webp 2x">`
+	want := `<img srcset="data:image/gif;base64,abc 1x,  photo.12345678.webp 2x">`
+	if got := rewriteHTML(source, manifest, "", "index.html"); got != want {
 		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
 	}
 }
