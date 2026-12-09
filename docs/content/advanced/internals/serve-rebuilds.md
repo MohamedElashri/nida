@@ -9,6 +9,8 @@ template = "page"
 
 ## Server
 
+The preview server streams files directly. With live reload enabled, it buffers successful HTML responses to insert the reload script.
+
 `internal/server.Start` serves the configured output directory over HTTP. It:
 
 - uses a no-symlink filesystem wrapper

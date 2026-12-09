@@ -222,3 +222,26 @@ func TestFileHandlerPinsOutputForEachRequest(t *testing.T) {
 	write("replacement tree")
 	assertBody("replacement tree")
 }
+
+func TestPreviewResponseStreamsUnchangedContent(t *testing.T) {
+	for _, test := range []struct {
+		contentType string
+		reload      bool
+		status      int
+	}{
+		{"application/octet-stream", true, http.StatusOK},
+		{"text/html; charset=utf-8", false, http.StatusOK},
+		{"text/html; charset=utf-8", true, http.StatusPartialContent},
+	} {
+		recorder := httptest.NewRecorder()
+		recorder.Header().Set("Content-Type", test.contentType)
+		writer := &previewResponse{ResponseWriter: recorder, rewriteHTML: test.reload, custom404: true}
+		writer.WriteHeader(test.status)
+		if _, err := writer.Write([]byte("preview bytes")); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != test.status || recorder.Body.String() != "preview bytes" {
+			t.Fatalf("%+v: status %d, body %q before finishing request", test, recorder.Code, recorder.Body.String())
+		}
+	}
+}
