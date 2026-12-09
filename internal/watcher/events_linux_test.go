@@ -93,3 +93,63 @@ func TestEventWatcherFollowsDirectoryMoves(t *testing.T) {
 	write(filepath.Join(content, "in", "sub", "three.md"))
 	expect("content/in/sub/three.md")
 }
+
+func TestEventWatcherReportsOpenAndCompletedWrites(t *testing.T) {
+	root := t.TempDir()
+	file, err := os.Create(filepath.Join(root, "post.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	changes := make(chan []string, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- runEventWatcher(ctx, Options{
+			SiteRoot: root, OutputDir: "public",
+			OnReady:  func() { close(ready) },
+			OnChange: func(paths []string) { changes <- paths },
+		})
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("watcher: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("idle watcher did not shut down")
+		}
+	}()
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watcher did not start")
+	}
+	wait := func() {
+		t.Helper()
+		select {
+		case paths := <-changes:
+			if !slices.Equal(paths, []string{"post.md"}) {
+				t.Fatalf("unexpected changes: %v", paths)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("watcher did not report the write")
+		}
+	}
+
+	if _, err := file.WriteString("First half."); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	if _, err := file.WriteString(" Second half."); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+}

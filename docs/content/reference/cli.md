@@ -91,6 +91,8 @@ Flags:
 
 When a previous publication is available, preview serves it while the initial rebuild runs. Later rebuilds reuse unchanged image variants. Ctrl+C cancels the build and closes preview.
 
+On Linux, preview uses a shorter wait for completed writes and atomic saves. Files that stay open after a write still trigger a refresh.
+
 ## Check
 
 ```bash

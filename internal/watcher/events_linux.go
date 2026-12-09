@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,11 +16,17 @@ import (
 )
 
 func runEventWatcher(ctx context.Context, opts Options) error {
-	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC)
+	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = syscall.Close(fd) }()
+	file := os.NewFile(uintptr(fd), "inotify")
+	defer file.Close()
+	// Inotify supports the runtime poller on Linux. A read deadline lets us
+	// wake the reader on shutdown without closing a descriptor it may be using.
+	if err := file.SetReadDeadline(time.Time{}); err != nil {
+		return err
+	}
 
 	absSiteRoot, err := filepath.Abs(opts.SiteRoot)
 	if err != nil {
@@ -68,8 +75,11 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 	if opts.OnReady != nil {
 		opts.OnReady()
 	}
-	_ = syscall.SetNonblock(fd, true)
-	events := make(chan string, 128)
+	type fileChange struct {
+		path string
+		mask uint32
+	}
+	events := make(chan fileChange, 128)
 	errorsCh := make(chan error, 1)
 
 	// The reader must stop before fd is closed: a new watcher may get the
@@ -79,12 +89,13 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 	readerDone := make(chan struct{})
 	defer func() {
 		stopReader()
+		_ = file.SetReadDeadline(time.Now())
 		<-readerDone
 	}()
 
 	// send reports a changed path relative to the site root, and returns
 	// false once the watcher is stopping.
-	send := func(fullPath string) bool {
+	send := func(fullPath string, mask uint32) bool {
 		rel, err := filepath.Rel(absSiteRoot, fullPath)
 		if err != nil {
 			return true
@@ -94,7 +105,7 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 			return true
 		}
 		select {
-		case events <- rel:
+		case events <- fileChange{rel, mask}:
 			return true
 		case <-readerCtx.Done():
 			return false
@@ -105,21 +116,15 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 		defer close(readerDone)
 		buf := make([]byte, 64*1024)
 		for readerCtx.Err() == nil {
-			n, readErr := syscall.Read(fd, buf)
+			n, readErr := file.Read(buf)
 			if readErr != nil {
-				if readErr == syscall.EAGAIN {
-					time.Sleep(50 * time.Millisecond)
-					continue
-				}
-				select {
-				case errorsCh <- readErr:
-				default:
+				if readerCtx.Err() == nil {
+					select {
+					case errorsCh <- readErr:
+					default:
+					}
 				}
 				return
-			}
-			if n <= 0 {
-				time.Sleep(50 * time.Millisecond)
-				continue
 			}
 
 			offset := 0
@@ -179,7 +184,7 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 							if d.IsDir() {
 								return addWatch(path)
 							}
-							if !send(path) {
+							if !send(path, syscall.IN_MODIFY) {
 								stopped = true
 								return fs.SkipAll
 							}
@@ -205,28 +210,26 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 					}
 				}
 
-				if !send(fullPath) {
+				if !send(fullPath, raw.Mask) {
 					return
 				}
 			}
 		}
 	}()
 
-	pending := map[string]struct{}{}
+	// CloseWrite and atomic renames let completed saves use a short debounce.
+	// An open writer still gets the longer fallback so a file that stays open
+	// continues to trigger reloads.
+	const (
+		settledDelay = 25 * time.Millisecond
+		openDelay    = 150 * time.Millisecond
+	)
+	pending := map[string]bool{}
+	open := 0
+	timer := time.NewTimer(openDelay)
+	timer.Stop()
+	defer timer.Stop()
 	var debounce <-chan time.Time
-
-	flush := func() {
-		if len(pending) == 0 {
-			return
-		}
-		changed := make([]string, 0, len(pending))
-		for path := range pending {
-			changed = append(changed, path)
-		}
-		sort.Strings(changed)
-		pending = map[string]struct{}{}
-		opts.OnChange(changed)
-	}
 
 	for {
 		select {
@@ -234,12 +237,37 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 			return nil
 		case err := <-errorsCh:
 			return err
-		case path := <-events:
-			pending[path] = struct{}{}
-			debounce = time.After(150 * time.Millisecond)
+		case event := <-events:
+			wasOpen := pending[event.path]
+			isOpen := wasOpen
+			switch {
+			case event.mask&(syscall.IN_CLOSE_WRITE|syscall.IN_MOVED_TO|syscall.IN_MOVED_FROM|syscall.IN_DELETE) != 0:
+				isOpen = false
+			case event.mask&(syscall.IN_CREATE|syscall.IN_MODIFY) != 0:
+				isOpen = true
+			}
+			if isOpen && !wasOpen {
+				open++
+			} else if !isOpen && wasOpen {
+				open--
+			}
+			pending[event.path] = isOpen
+			delay := settledDelay
+			if open > 0 {
+				delay = openDelay
+			}
+			timer.Reset(delay)
+			debounce = timer.C
 		case <-debounce:
-			flush()
+			changed := make([]string, 0, len(pending))
+			for path := range pending {
+				changed = append(changed, path)
+			}
+			sort.Strings(changed)
+			clear(pending)
+			open = 0
 			debounce = nil
+			opts.OnChange(changed)
 		}
 	}
 }
