@@ -1,6 +1,7 @@
 package watcher
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +180,55 @@ func TestSnapshotSkipsGitDirectoryButKeepsDotfiles(t *testing.T) {
 	}
 	if _, ok := got["content/post.md"]; !ok {
 		t.Fatalf("expected content file in snapshot, got %+v", got)
+	}
+}
+
+func TestRunReportsAtomicSavesToExternalConfig(t *testing.T) {
+	siteRoot := t.TempDir()
+	configPath := filepath.Join(t.TempDir(), "preview.toml")
+	if err := os.WriteFile(configPath, []byte("title = 'before'"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	events := make(chan []string, 8)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			SiteRoot:     siteRoot,
+			OutputDir:    "public",
+			ConfigPath:   configPath,
+			PollInterval: 20 * time.Millisecond,
+			OnChange:     func(paths []string) { events <- paths },
+		})
+	}()
+	ticker := time.NewTicker(60 * time.Millisecond)
+	defer ticker.Stop()
+	// Retry an atomic save if the scheduler let the first save precede
+	// watcher initialization.
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("external config change was not reported")
+		case err := <-done:
+			t.Fatalf("watcher exited before seeing the config change: %v", err)
+		case paths := <-events:
+			if len(paths) != 1 || paths[0] != configPath {
+				t.Fatalf("unexpected paths: %v", paths)
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			return
+		case <-ticker.C:
+			tmp := configPath + ".tmp"
+			if err := os.WriteFile(tmp, []byte("title = 'after'"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(tmp, configPath); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

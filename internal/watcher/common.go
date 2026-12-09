@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MohamedElashri/nida/internal/safepath"
@@ -16,6 +17,7 @@ import (
 type Options struct {
 	SiteRoot     string
 	OutputDir    string
+	ConfigPath   string
 	PollInterval time.Duration
 	OnChange     func([]string)
 	OnError      func(error)
@@ -34,11 +36,116 @@ func Run(ctx context.Context, opts Options) error {
 		opts.PollInterval = time.Second
 	}
 
+	configPath, err := configOutsideWatchTree(opts)
+	if err != nil {
+		return err
+	}
+	if configPath != "" {
+		ctx, cancel := context.WithCancel(ctx)
+		var mu sync.Mutex
+		onChange := opts.OnChange
+		opts.OnChange = func(paths []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if ctx.Err() == nil {
+				onChange(paths)
+			}
+		}
+		if onError := opts.OnError; onError != nil {
+			opts.OnError = func(err error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if ctx.Err() == nil {
+					onError(err)
+				}
+			}
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchConfig(ctx, opts, configPath)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		return runSiteWatcher(ctx, opts)
+	}
+	return runSiteWatcher(ctx, opts)
+}
+
+func runSiteWatcher(ctx context.Context, opts Options) error {
 	if err := runEventWatcher(ctx, opts); err == nil {
 		return nil
 	}
 
 	return runPollingWatcher(ctx, opts)
+}
+
+// Out-of-tree configs need their own watch. Keep the native watcher for the
+// site and poll the selected file, which can be replaced by an atomic save.
+func configOutsideWatchTree(opts Options) (string, error) {
+	if opts.ConfigPath == "" {
+		return "", nil
+	}
+	siteRoot, err := filepath.Abs(opts.SiteRoot)
+	if err != nil {
+		return "", err
+	}
+	configPath := opts.ConfigPath
+	if !filepath.IsAbs(configPath) {
+		configPath = filepath.Join(siteRoot, configPath)
+	}
+	rel, err := filepath.Rel(siteRoot, configPath)
+	if err != nil || safepath.Escapes(rel) || shouldSkipPath(configPath, "") {
+		return configPath, nil
+	}
+	// A symlink under the site may refer to a config outside it.
+	realSite, siteErr := filepath.EvalSymlinks(siteRoot)
+	realConfig, configErr := filepath.EvalSymlinks(configPath)
+	if siteErr == nil && configErr == nil {
+		rel, err := filepath.Rel(realSite, realConfig)
+		if err != nil || safepath.Escapes(rel) || shouldSkipPath(realConfig, "") {
+			return configPath, nil
+		}
+	}
+	return "", nil
+}
+
+func watchConfig(ctx context.Context, opts Options, path string) {
+	read := func() (os.FileInfo, error) {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return info, err
+	}
+	previous, _ := read()
+	ticker := time.NewTicker(opts.PollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			current, err := read()
+			if err != nil {
+				if opts.OnError != nil {
+					opts.OnError(err)
+				}
+				continue
+			}
+			if previous != nil && current != nil &&
+				os.SameFile(previous, current) &&
+				previous.ModTime().Equal(current.ModTime()) && previous.Size() == current.Size() {
+				continue
+			}
+			if previous != nil || current != nil {
+				opts.OnChange([]string{path})
+			}
+			previous = current
+		}
+	}
 }
 
 func runPollingWatcher(ctx context.Context, opts Options) error {

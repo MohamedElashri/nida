@@ -75,7 +75,7 @@ nida serve ./my-site --port 1702
 nida serve --site ./my-site --port 1702
 ```
 
-Source changes build a fresh output tree. If a rebuild fails, the server continues serving the last successful output. Restart serve to change the output directory, the base URL path, or server settings.
+Source changes and edits to a selected `--config` file build a fresh output tree, even when the config is outside the site. If a rebuild fails, the server continues serving the last successful output. Restart serve to change the output directory, the base URL path, or server settings.
 
 Flags:
 

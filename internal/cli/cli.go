@@ -328,10 +328,13 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	stderrColors := colorsFor(stderr)
 	_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d routes=%d rendered=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), current.path, current.cfg.Drafts, current.cfg.Server.Host, current.cfg.Server.Port, len(current.state.Index.RouteRegistry), len(current.pages), stdoutColors.highlight(instance.Address))
 
+	watcherDone := make(chan struct{})
 	go func() {
+		defer close(watcherDone)
 		err := watcher.Run(ctx, watcher.Options{
-			SiteRoot:  opts.siteRoot,
-			OutputDir: current.cfg.OutputDir,
+			SiteRoot:   opts.siteRoot,
+			OutputDir:  current.cfg.OutputDir,
+			ConfigPath: current.path,
 			OnChange: func(paths []string) {
 				_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
 				next, buildErr := rebuildSite(opts, current)
@@ -355,6 +358,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	}()
 
 	<-ctx.Done()
+	<-watcherDone
 	_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "shutting down")
 	return 0
 }
