@@ -346,3 +346,11 @@ func TestShortcodesAreLiteralInIndentedCodeAndComments(t *testing.T) {
 		}
 	}
 }
+
+func TestShortcodeAfterCommentContainingFenceIsParsed(t *testing.T) {
+	source := "<!--\n~~~\n-->\n\n{{< example >}}\n"
+	_, err := RenderDocument(source, config.DefaultSiteConfig(), Env{})
+	if err == nil || !strings.Contains(err.Error(), "unknown shortcode \"example\"") {
+		t.Fatalf("shortcode after comment was not parsed: %v", err)
+	}
+}
