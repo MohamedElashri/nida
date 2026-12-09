@@ -30,10 +30,15 @@ func BaseReference(source string) *url.URL {
 		for _, attr := range node.Attr {
 			if attr.Key == "href" {
 				base, err := url.Parse(strings.TrimSpace(attr.Val))
-				if err != nil || base.Scheme == "data" || base.Scheme == "javascript" {
+				if err != nil {
 					return nil
 				}
-				return base
+				switch base.Scheme {
+				case "", "http", "https":
+					return base
+				default:
+					return nil
+				}
 			}
 		}
 	}
