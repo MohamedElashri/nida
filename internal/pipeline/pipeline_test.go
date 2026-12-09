@@ -289,3 +289,37 @@ func TestPreviewImageVariantsStopAfterCancellation(t *testing.T) {
 		t.Fatalf("canceled build emitted %d variants, err=%v", calls, err)
 	}
 }
+
+func TestPlanOnlyKeepsFingerprintedImagePaths(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.Images.Enabled = true
+	cfg.Pipeline.Images.Widths = []int{2}
+	cfg.Pipeline.Images.Presets = nil
+	cfg.Pipeline.Fingerprint = true
+	static := filepath.Join(root, cfg.StaticDir)
+	if err := os.Mkdir(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 5, 5))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "sample.png"), pngData.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	emit := func(_, _ string, _ io.Reader) error { return nil }
+	built, err := EmitStatic(root, cfg, emit, EmitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, err := EmitStatic(root, cfg, emit, EmitOptions{PlanOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const variant = "sample.2w.png"
+	if built[variant] == "" || planned[variant] != built[variant] {
+		t.Fatalf("planned fingerprint %q, want %q", planned[variant], built[variant])
+	}
+}

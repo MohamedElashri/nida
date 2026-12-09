@@ -1223,3 +1223,61 @@ func TestBuildUsesEscapedPageURLInTemplatesAndSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildReusesImageVariantsAcrossRuns(t *testing.T) {
+	root := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", root}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(root, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = append(raw, []byte("\n[pipeline.images]\nenabled = true\nwidths = [2]\n")...)
+	if err := os.WriteFile(configPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "static", "preview.png"), pngData.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	state := filepath.Join(root, ".nida-build-public")
+	cache := filepath.Join(state, "image-variants")
+	if code := run(stdout, stderr, []string{"check", root}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("check wrote a publication journal: %v", err)
+	}
+
+	if code := run(stdout, stderr, []string{"build", root}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	original, err := os.Stat(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := filepath.Join(root, "public", "preview.2w.png")
+	want, err := os.ReadFile(published)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code := run(stdout, stderr, []string{"build", root}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	restored, err := os.Stat(cache)
+	if err != nil || !os.SameFile(original, restored) {
+		t.Fatalf("unchanged build rewrote its image cache: %v", err)
+	}
+	got, err := os.ReadFile(published)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("cached build changed the image bytes: %v", err)
+	}
+}

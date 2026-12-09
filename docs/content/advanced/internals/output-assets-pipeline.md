@@ -109,7 +109,7 @@ Output is written under the configured SCSS entry directory in the output root. 
 
 ## Image Processing
 
-Image processing supports PNG, JPEG, GIF, and WebP detection, with resized output currently encoded for JPEG, PNG, and GIF. Static images and bundle resources share `scaleImage` and `encodeImage`.
+Image processing supports PNG, JPEG, GIF, and WebP detection, with resized output currently encoded for JPEG, PNG, and GIF. Static images and bundle resources share a scaler and encoder.
 
 The pipeline generates the union of `pipeline.images.widths` and all `pipeline.images.presets.<name>.widths`. Target widths greater than or equal to the original width are skipped.
 
@@ -125,7 +125,9 @@ Templates can use the same presets:
 
 The pipeline guards image processing with maximum file size, maximum dimensions, and maximum pixel count.
 
-When fingerprinting is also enabled, both original and resized static image paths can be fingerprinted and added to the manifest. Bundle images are not fingerprinted.
+Responsive variants are resized and encoded in parallel within a per-image memory budget. A local cache in the publication journal stores up to 64 MiB of variants. It keys entries by the source bytes and image settings, discards corrupt or incompatible caches, and drops entries no longer used by a completed build. The cache is separate from the public tree.
+
+When fingerprinting is enabled, both original and resized static image paths can be fingerprinted and added to the manifest. Bundle images are not fingerprinted. During `nida check`, variants with names independent of their bytes are validated and reserved without resizing or encoding.
 
 Markdown images get `width`, `height`, and a matching `srcset` from the site image resolver; see [Site Index And Routing](@/advanced/internals/site-index-routing.md#images).
 

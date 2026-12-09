@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/config"
@@ -14,6 +16,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/route"
+	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error, opts pipeline.EmitOptions) error {
@@ -86,8 +89,22 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts
 			return buildResult{}, err
 		}
 	}
+	if cfg.Pipeline.Images.Enabled && opts.ImageCache == nil {
+		opts.ImageCache = &pipeline.ImageVariantCache{}
+	}
 	var result buildResult
 	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
+		var journal *os.Root
+		if cfg.Pipeline.Images.Enabled {
+			state, err := safepath.Join(siteRoot, filepath.Dir(stage))
+			if err == nil {
+				journal, err = safepath.OpenDirectory(siteRoot, state)
+			}
+			if err == nil {
+				defer journal.Close()
+				opts.ImageCache.StartBuild(journal)
+			}
+		}
 		emit := func(name, source string, body io.Reader) error {
 			if opts.Context != nil {
 				if err := opts.Context.Err(); err != nil {
@@ -106,10 +123,21 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts
 			stagedConfig.OutputDir = stage
 			return pipeline.RewriteOutputFiles(siteRoot, stagedConfig, manifest)
 		}, opts)
-		if err != nil || opts.Context == nil {
+		if err != nil {
 			return err
 		}
-		return opts.Context.Err()
+		if opts.Context != nil {
+			if err := opts.Context.Err(); err != nil {
+				return err
+			}
+		}
+		if journal != nil {
+			_ = opts.ImageCache.Save(journal)
+		}
+		if opts.Context != nil {
+			return opts.Context.Err()
+		}
+		return nil
 	})
 	if errors.Is(err, pipeline.ErrSassDeferred) {
 		err = errSassOptIn

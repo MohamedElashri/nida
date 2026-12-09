@@ -41,7 +41,7 @@ Changes inside the site are reported as site-relative paths. If the selected con
 
 ## Rebuilds
 
-Preview caches the encoded variants of unchanged images for the session. Interrupting preview cancels image work before publishing and closes open live reload connections.
+Builds and preview reuse unchanged responsive image variants across sessions. Cached bytes live in the publication journal beside the output directory so the watcher skips them. Interrupting preview cancels image work before publishing and closes open live reload connections.
 
 Every source change runs the same render and publish pipeline as `nida build`. Replacing the complete output tree removes deleted routes, old fingerprints, obsolete image variants, and files from themes that are no longer active. The watcher skips the output tree and the temporary paths used to publish it.
 

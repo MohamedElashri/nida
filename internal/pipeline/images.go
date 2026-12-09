@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"fmt"
 	"image"
 	"image/gif"
@@ -11,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/parallel"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"golang.org/x/image/draw"
 )
@@ -89,26 +90,10 @@ func EmitBundleVariants(root, src, rel string, cfg config.SiteConfig, emit EmitF
 	return emitImageVariants(data, rel, src, cfg, false, opts, emit)
 }
 
-// ImageVariantCache keeps a bounded set of encoded derivatives for one
-// preview session. The asset pipeline calls it from a single build at a time.
-type ImageVariantCache struct {
-	entries map[variantKey][]imageVariant
-	bytes   int
-}
-
-type variantKey struct {
-	source  [sha256.Size]byte
-	widths  string
-	quality int
-}
-
 type imageVariant struct {
 	width int
 	data  []byte
 }
-
-const imageCacheLimit = 64 << 20
-const imageCacheEntries = 4096
 
 func emitImageVariants(data []byte, rel, source string, cfg config.SiteConfig, strict bool, opts EmitOptions, emit EmitFile) error {
 	ctx := opts.ctx()
@@ -134,7 +119,10 @@ func emitImageVariants(data []byte, rel, source string, cfg config.SiteConfig, s
 	cache := opts.ImageCache
 	var key variantKey
 	if cache != nil {
-		key = variantKey{source: sha256.Sum256(data), quality: cfg.Pipeline.Images.Quality, widths: fmt.Sprint(widths)}
+		key = imageVariantKey(data, widths, cfg.Pipeline.Images.Quality)
+		if cache.used != nil {
+			cache.used[key] = true
+		}
 		if cached, ok := cache.entries[key]; ok {
 			for _, variant := range cached {
 				if err := write(variant); err != nil {
@@ -158,40 +146,71 @@ func emitImageVariants(data []byte, rel, source string, cfg config.SiteConfig, s
 		}
 		return nil
 	}
+	targets := widths[:0]
+	for _, width := range widths {
+		if width <= 0 || width > MaxImageDimension {
+			return fmt.Errorf("invalid image target width %d", width)
+		}
+		if width < header.Width {
+			targets = append(targets, width)
+		}
+	}
+	if opts.PlanOnly {
+		for _, width := range targets {
+			if err := write(imageVariant{width: width}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	src = opaqueFastPath(src)
 	keep := cache != nil && len(cache.entries) < imageCacheEntries
 	var variants []imageVariant
 	var size int
-	for _, width := range widths {
+	resize := func(width int) (imageVariant, error) {
 		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if width <= 0 || width > MaxImageDimension {
-			return fmt.Errorf("invalid image target width %d", width)
-		}
-		if width >= header.Width {
-			continue
+			return imageVariant{}, err
 		}
 		height := max(1, header.Height*width/header.Width)
 		resized := scaleImage(src, width, height)
 		if err := ctx.Err(); err != nil {
-			return err
+			return imageVariant{}, err
 		}
 		var out bytes.Buffer
 		if err := Encode(&out, resized, format, cfg.Pipeline.Images.Quality); err != nil {
-			return err
+			return imageVariant{}, err
 		}
-		variant := imageVariant{width: width, data: out.Bytes()}
-		if err := write(variant); err != nil {
-			return err
+		return imageVariant{width: width, data: out.Bytes()}, nil
+	}
+	workers := imageVariantWorkers(header.Height, targets)
+	for group := range slices.Chunk(targets, workers) {
+		var batch []imageVariant
+		if len(group) == 1 {
+			variant, err := resize(group[0])
+			if err != nil {
+				return err
+			}
+			batch = []imageVariant{variant}
+		} else {
+			var err error
+			batch, err = parallel.Map(group, resize)
+			if err != nil {
+				return err
+			}
 		}
-		if keep {
-			size += cap(variant.data)
-			if size <= imageCacheLimit-cache.bytes {
-				variants = append(variants, variant)
-			} else {
-				keep = false
-				variants = nil
+		for _, variant := range batch {
+			if err := write(variant); err != nil {
+				return err
+			}
+			if keep {
+				size += cap(variant.data)
+				if size <= imageCacheLimit-cache.bytes {
+					variants = append(variants, variant)
+				} else {
+					keep = false
+					variants = nil
+				}
 			}
 		}
 	}
@@ -201,8 +220,23 @@ func emitImageVariants(data []byte, rel, source string, cfg config.SiteConfig, s
 		}
 		cache.entries[key] = variants
 		cache.bytes += size
+		cache.dirty = true
 	}
 	return nil
+}
+
+// Catmull-Rom uses one four-channel float64 intermediate per source
+// row and destination column. Bound overlapping resize allocations, and
+// always leave room to process one image at a time.
+func imageVariantWorkers(sourceHeight int, widths []int) int {
+	if len(widths) < 2 {
+		return 1
+	}
+	const scratchBudget = 192 << 20
+	// A derivative cannot be taller than its source. Its RGBA destination
+	// therefore adds at most another four bytes to each intermediate.
+	perVariant := int64(widths[len(widths)-1]) * int64(sourceHeight) * 36
+	return max(1, min(runtime.GOMAXPROCS(0), 4, int(scratchBudget/perVariant)))
 }
 
 func ValidDimensions(width, height int) bool {

@@ -28,6 +28,8 @@ type EmitOptions struct {
 	Context    context.Context
 	DeferSass  bool
 	ImageCache *ImageVariantCache
+	// PlanOnly allows path-only emission when names do not depend on image bytes.
+	PlanOnly bool
 }
 
 func (opts EmitOptions) ctx() context.Context {
@@ -216,6 +218,9 @@ func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Mani
 		return nil
 	}
 
+	if fingerprint {
+		opts.PlanOnly = false
+	}
 	return emitImageVariants(original, rel, file, cfg, true, opts, func(variant, source string, body io.Reader) error {
 		if !fingerprint {
 			return emit(variant, source, body)
