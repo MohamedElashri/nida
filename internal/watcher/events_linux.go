@@ -87,7 +87,7 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 			return true
 		}
 		rel = filepath.ToSlash(rel)
-		if rel == "." || strings.HasPrefix(rel, "../") {
+		if rel == "." || strings.HasPrefix(rel, "../") || shouldSkipPath(fullPath, outputRoot) {
 			return true
 		}
 		select {

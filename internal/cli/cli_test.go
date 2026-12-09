@@ -10,7 +10,6 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/bundled"
-	"github.com/MohamedElashri/nida/internal/config"
 )
 
 func TestBuildLoadsConfigFromSiteRoot(t *testing.T) {
@@ -173,15 +172,6 @@ func TestBuildReportsConfigErrors(t *testing.T) {
 	}
 }
 
-func TestRebuildModeTreatsContentResourcesAsFull(t *testing.T) {
-	cfg := testRebuildConfig()
-
-	got := rebuildMode(cfg, []string{"content/posts/bundle/image.png"})
-	if got != "full" {
-		t.Fatalf("expected content resource change to trigger full rebuild, got %q", got)
-	}
-}
-
 func TestVersionReportsReleaseVersionOnly(t *testing.T) {
 	originalVersion := buildinfo.Version
 	originalCommit := buildinfo.Commit
@@ -211,14 +201,6 @@ func TestVersionReportsReleaseVersionOnly(t *testing.T) {
 	if output != "nida version 0.2.0\n" {
 		t.Fatalf("expected release version only, got %q", output)
 	}
-}
-
-func testRebuildConfig() config.SiteConfig {
-	cfg := config.DefaultSiteConfig()
-	cfg.ContentDir = "content"
-	cfg.StaticDir = "static"
-	cfg.TemplateDir = "templates"
-	return cfg
 }
 
 func TestVersionReportsDevBuildMetadata(t *testing.T) {
@@ -791,7 +773,7 @@ func TestRebuildUpdatesSectionAndLinksAfterRouteChange(t *testing.T) {
 	}
 	write("content/posts/_index.md", "+++\ntitle = \"Renamed section\"\n+++\n")
 	write("content/posts/target.md", "+++\ntitle = \"Target\"\nslug = \"retargeted\"\n+++\n")
-	if _, _, err := rebuildSite(opts, previous, []string{"content/posts/_index.md", "content/posts/target.md"}); err != nil {
+	if _, err := rebuildSite(opts, previous); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
@@ -801,6 +783,43 @@ func TestRebuildUpdatesSectionAndLinksAfterRouteChange(t *testing.T) {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || !bytes.Contains(got, []byte(want)) {
 			t.Fatalf("%s is missing %q: %v", name, want, err)
+		}
+	}
+}
+
+func TestRebuildPublishesFreshAssetTree(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	cfg := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, append(raw, []byte("\n[pipeline]\nfingerprint = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := commandOptions{siteRoot: dir}
+	previous, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := filepath.Join(dir, "public")
+	hashed, err := filepath.Glob(filepath.Join(public, "site.*.css"))
+	if err != nil || len(hashed) != 1 {
+		t.Fatalf("expected one fingerprinted stylesheet: %v, %v", hashed, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "static", "site.css")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rebuildSite(opts, previous); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{hashed[0], filepath.Join(public, "manifest.json"), filepath.Join(public, "site.css")} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("obsolete output %q survives: %v", file, err)
 		}
 	}
 }

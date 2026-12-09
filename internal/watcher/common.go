@@ -138,12 +138,15 @@ func resolveOutputRoot(absSiteRoot, outputDir string) (string, error) {
 
 func shouldSkipPath(path, outputDir string) bool {
 	cleanPath := filepath.Clean(path)
-	if outputDir != "" && (cleanPath == outputDir || strings.HasPrefix(cleanPath, outputDir+string(filepath.Separator))) {
+	if outputDir != "" && (cleanPath == outputDir || cleanPath == outputDir+".nida-lock" || strings.HasPrefix(cleanPath, outputDir+string(filepath.Separator))) {
 		return true
 	}
 
 	parts := strings.Split(cleanPath, string(filepath.Separator))
 	for _, part := range parts {
+		if strings.HasPrefix(part, ".nida-build-") {
+			return true
+		}
 		switch part {
 		case ".git", ".hg", ".svn":
 			return true
