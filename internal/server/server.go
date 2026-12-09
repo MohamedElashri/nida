@@ -29,29 +29,39 @@ type Instance struct {
 	reloader *reloadBroker
 }
 
-func fileHandlerWithBasePath(outputDir, basePath string, injectLiveReload bool, reloader *reloadBroker) (http.Handler, error) {
+func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveReload bool, reloader *reloadBroker) (http.Handler, error) {
 	absOutputDir, err := filepath.Abs(outputDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve output directory %q: %w", outputDir, err)
 	}
 
-	fileServer := http.FileServer(noSymlinkFS{root: absOutputDir})
-	notFoundPath := filepath.Join(absOutputDir, "404.html")
-
 	fileHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		output, err := safepath.OpenDirectory(siteRoot, absOutputDir)
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		defer output.Close()
+		files := noSymlinkFS{root: output}
 		rec := httptest.NewRecorder()
-		fileServer.ServeHTTP(rec, r)
+		http.FileServer(files).ServeHTTP(rec, r)
 
 		if rec.Code != http.StatusNotFound || r.URL.Path == "/404.html" {
 			writeRecordedResponse(w, rec, injectLiveReload, basePath, r)
 			return
 		}
 
-		if err := safepath.EnsureNoSymlinkPath(absOutputDir, notFoundPath); err != nil {
+		notFound, err := files.Open("/404.html")
+		if err != nil {
 			writeRecordedResponse(w, rec, injectLiveReload, basePath, r)
 			return
 		}
-		body, err := os.ReadFile(notFoundPath)
+		body, err := io.ReadAll(notFound)
+		_ = notFound.Close()
 		if err != nil {
 			writeRecordedResponse(w, rec, injectLiveReload, basePath, r)
 			return
@@ -82,40 +92,50 @@ func fileHandlerWithBasePath(outputDir, basePath string, injectLiveReload bool, 
 }
 
 type noSymlinkFS struct {
-	root string
+	root *os.Root
 }
 
 func (f noSymlinkFS) Open(name string) (http.File, error) {
-	clean := path.Clean("/" + name)
-	rel := strings.TrimPrefix(clean, "/")
-	target := f.root
-	if rel != "" && rel != "." {
-		var err error
-		target, err = safepath.Join(f.root, rel)
-		if err != nil {
-			return nil, fs.ErrPermission
-		}
+	rel := strings.TrimPrefix(path.Clean("/"+name), "/")
+	if rel == "" {
+		rel = "."
 	}
-	if err := safepath.EnsureNoSymlinkPath(f.root, target); err != nil {
+	file, err := safepath.OpenAt(f.root, filepath.FromSlash(rel))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fs.ErrNotExist
+		}
 		return nil, fs.ErrPermission
 	}
-	// Like a static host, serve a directory only through its index.html,
-	// never as a listing, such as the bundle files a removed page leaves.
-	if info, err := os.Stat(target); err == nil && info.IsDir() {
-		if _, err := os.Stat(filepath.Join(target, "index.html")); err != nil {
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		// A directory is served only through a regular index, never as a list.
+		index, err := safepath.OpenAt(f.root, filepath.FromSlash(path.Join(rel, "index.html")))
+		if err != nil {
+			_ = file.Close()
+			return nil, fs.ErrNotExist
+		}
+		indexInfo, err := index.Stat()
+		_ = index.Close()
+		if err != nil || !indexInfo.Mode().IsRegular() {
+			_ = file.Close()
 			return nil, fs.ErrNotExist
 		}
 	}
-	return http.Dir(f.root).Open(name)
+	return file, nil
 }
 
-func Start(ctx context.Context, outputDir, host string, port int, livereload bool, basePath string) (*Instance, error) {
+func Start(ctx context.Context, siteRoot, outputDir, host string, port int, livereload bool, basePath string) (*Instance, error) {
 	var reloader *reloadBroker
 	if livereload {
 		reloader = newReloadBroker()
 	}
 
-	handler, err := fileHandlerWithBasePath(outputDir, basePath, livereload, reloader)
+	handler, err := fileHandlerWithBasePath(siteRoot, outputDir, basePath, livereload, reloader)
 	if err != nil {
 		return nil, err
 	}
