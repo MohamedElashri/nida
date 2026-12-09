@@ -369,3 +369,24 @@ func TestRunTracksConfigAfterSymlinkRetarget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPollingRecoveryRequestsFullRebuildAfterOverflow(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var noticed, rebuilt bool
+	opts := Options{
+		SiteRoot:     t.TempDir(),
+		PollInterval: time.Millisecond,
+		OnError:      func(error) { noticed = true },
+		OnChange: func(paths []string) {
+			rebuilt = len(paths) == 1 && paths[0] == "."
+			cancel()
+		},
+	}
+	if err := runPollingAfterEventFailure(ctx, opts, errEventOverflow); err != nil {
+		t.Fatal(err)
+	}
+	if !noticed || !rebuilt {
+		t.Fatalf("overflow reported=%t, rebuild requested=%t", noticed, rebuilt)
+	}
+}
