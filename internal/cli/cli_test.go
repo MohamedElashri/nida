@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/buildinfo"
 	"github.com/MohamedElashri/nida/internal/bundled"
+	"github.com/MohamedElashri/nida/internal/migrate"
 )
 
 func TestBuildLoadsConfigFromSiteRoot(t *testing.T) {
@@ -658,6 +660,59 @@ func TestMigrateWritesBuildableSite(t *testing.T) {
 	}
 }
 
+func TestMigrateReportsStaticOutputConflict(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "hugo")
+	for name, contents := range map[string]string{
+		"config.toml":             "baseURL = \"https://example.com/\"\ntitle = \"Hugo site\"\n",
+		"content/guide.md":        "+++\ntitle = \"Guide\"\nurl = \"/guide/\"\n+++\nA guide.\n",
+		"static/guide/index.html": "<p>A separate static guide.</p>",
+	} {
+		file := filepath.Join(source, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dest := filepath.Join(root, "nida")
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"migrate", "--from", "hugo", source, dest}); code != 0 {
+		t.Fatalf("migration failed to write the converted site: %s", stderr)
+	}
+	if !strings.Contains(stdout.String(), "check=failed") || !strings.Contains(stderr.String(), "would overwrite") {
+		t.Fatalf("expected a static output conflict, stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestMigrationCheckNeedsSass(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(raw, []byte("\n[pipeline.scss]\nenabled = true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	css := filepath.Join(dir, "static", "css")
+	if err := os.Mkdir(css, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(css, "main.scss"), []byte("body { color: red; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := checkMigratedSite(dir); !errors.Is(err, migrate.ErrCheckIncomplete) {
+		t.Fatalf("expected a deferred check without Sass, got %v", err)
+	}
+}
+
 func TestMigrateDryRunPrintsReport(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "migrated")
 	stdout := &bytes.Buffer{}
@@ -716,6 +771,42 @@ func TestBuildRefusesBundleResourceClash(t *testing.T) {
 	stderr := &bytes.Buffer{}
 	if code := run(&bytes.Buffer{}, stderr, []string{"build", root}); code == 0 || !strings.Contains(stderr.String(), "would overwrite") {
 		t.Fatalf("expected a resource clash error, got code=%d stderr=%s", code, stderr.String())
+	}
+}
+
+func TestBuildRootContentDoesNotDiscoverPreviousOutput(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.Replace(raw, []byte(`content_dir = "content"`), []byte(`content_dir = "."`), 1)
+	raw = bytes.Replace(raw, []byte("[diagnostics]\nenabled = true"), []byte("[diagnostics]\nenabled = false"), 1)
+	if err := os.WriteFile(configPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "static", "reference.md"), []byte("+++\ntitle = \"Reference\"\n+++\nA static file.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := commandOptions{siteRoot: dir}
+	first, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.pages) != len(first.pages) {
+		t.Fatalf("the second build discovered its output: rendered %d pages, first build rendered %d", len(second.pages), len(first.pages))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "public", "reference.md")); err != nil {
+		t.Fatalf("expected the Markdown file to be copied as static output: %v", err)
 	}
 }
 
@@ -854,6 +945,32 @@ func TestBuildPreservesBundleHTMLWithLocalAssets(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(dir, "public", bundle, "detail.html"))
 	if err != nil || string(got) != body {
 		t.Fatalf("bundle HTML was changed: %q, %v", got, err)
+	}
+}
+
+func TestBuildSkipsMarkdownForUnpublishedPages(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, frontMatter := range map[string]string{
+		"draft":     "draft = true",
+		"scheduled": `date = "9999-01-01"`,
+	} {
+		source := "+++\ntitle = \"Unpublished\"\n" + frontMatter + "\n+++\n{{< unknown />}}\n"
+		if err := os.WriteFile(filepath.Join(dir, "content", "posts", name+".md"), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"build", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for _, flag := range []string{"--drafts", "--future"} {
+		stderr.Reset()
+		if code := run(stdout, stderr, []string{"build", dir, flag}); code == 0 || !strings.Contains(stderr.String(), "unknown shortcode") {
+			t.Fatalf("%s should render the selected content: exit %d, %s", flag, code, stderr)
+		}
 	}
 }
 

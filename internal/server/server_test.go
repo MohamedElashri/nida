@@ -103,6 +103,14 @@ func TestFileHandlerInjectsLiveReloadScript(t *testing.T) {
 	}
 }
 
+func TestInjectReloadSnippetPreservesUnicode(t *testing.T) {
+	body := "<!doctype html><html><body>العربية K</BODY></html>"
+	want := `<!doctype html><html><body>العربية K<script src="/_nida/livereload.js"></script></BODY></html>`
+	if got := string(injectReloadSnippet([]byte(body), "")); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestFileHandlerServesExternalLiveReloadScript(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><html><body><main>hello</main></body></html>"), 0o644); err != nil {

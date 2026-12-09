@@ -87,21 +87,23 @@ func (c *ShortcodeCall) ResolveURL(value string) string {
 
 type shortcodeResult struct {
 	Source       string
-	Replacements map[string]string
+	Replacements map[int]shortcodeReplacement
 }
 
 func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcodeResult, error) {
 	code := codeRanges(source)
-	replacements := map[string]string{}
+	replacements := map[int]shortcodeReplacement{}
 	var out strings.Builder
 
-	addPlaceholder := func(start, end int, rendered string) {
+	addPlaceholder := func(name, rendered string, block bool) {
 		placeholder := "@@NIDA_SHORTCODE_HTML_" + strconv.Itoa(len(replacements)) + "@@"
-		replacements[placeholder] = rendered
-		if standsAlone(source, start, end) {
-			out.WriteString("\n\n" + placeholder + "\n\n")
-		} else {
-			out.WriteString(placeholder)
+		if block {
+			out.WriteString("\n\n")
+		}
+		replacements[out.Len()] = shortcodeReplacement{marker: placeholder, html: rendered, name: name, block: block}
+		out.WriteString(placeholder)
+		if block {
+			out.WriteString("\n\n")
 		}
 	}
 
@@ -141,7 +143,7 @@ func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcode
 			if err != nil {
 				return shortcodeResult{}, err
 			}
-			addPlaceholder(i, end, rendered)
+			addPlaceholder(tag.name, rendered, standsAlone(source, i, end))
 			i, last = end, end
 
 		case strings.HasPrefix(source[i:], "{%"):
@@ -162,9 +164,7 @@ func processShortcodes(source string, cfg config.SiteConfig, env Env) (shortcode
 				return shortcodeResult{}, err
 			}
 			// details always renders as a block.
-			placeholder := "@@NIDA_SHORTCODE_HTML_" + strconv.Itoa(len(replacements)) + "@@"
-			replacements[placeholder] = rendered
-			out.WriteString("\n\n" + placeholder + "\n\n")
+			addPlaceholder("details", rendered, true)
 			i, last = endEnd, endEnd
 
 		default:
@@ -493,15 +493,11 @@ func inlineCodeRanges(source string, start, end int) codeSpans {
 }
 
 func renderShortcodeBody(source string, cfg config.SiteConfig, env Env) (string, error) {
-	processed, err := processShortcodes(source, cfg, env)
-	if err != nil {
-		return "", err
-	}
-	result, err := renderMarkdownCore(processed.Source, cfg, env)
+	result, err := RenderDocument(source, cfg, env)
 	if err != nil {
 		return "", fmt.Errorf("render shortcode body: %w", err)
 	}
-	return restoreShortcodeHTML(result.HTML, processed.Replacements), nil
+	return result.HTML, nil
 }
 
 func renderDetailsShortcode(summary, body string, cfg config.SiteConfig, env Env) (string, error) {
@@ -534,13 +530,4 @@ func renderDetails(summary, body string) string {
 	b.WriteString("  </div>\n")
 	b.WriteString("</details>\n")
 	return b.String()
-}
-
-func restoreShortcodeHTML(rendered string, replacements map[string]string) string {
-	for placeholder, replacement := range replacements {
-		rendered = strings.ReplaceAll(rendered, "<p>"+placeholder+"</p>\n", replacement)
-		rendered = strings.ReplaceAll(rendered, "<p>"+placeholder+"</p>", replacement)
-		rendered = strings.ReplaceAll(rendered, placeholder, replacement)
-	}
-	return rendered
 }

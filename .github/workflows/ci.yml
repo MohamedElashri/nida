@@ -14,10 +14,15 @@ permissions:
 
 jobs:
   macos-watcher:
+    needs: vendor-dependabot
+    if: ${{ !cancelled() && (needs.vendor-dependabot.result == 'success' || needs.vendor-dependabot.result == 'skipped') }}
     runs-on: macos-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.vendor-dependabot.outputs.commit }}
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v7.0.0
@@ -29,14 +34,15 @@ jobs:
         run: go test -race ./internal/watcher
 
   test:
+    needs: vendor-dependabot
+    if: ${{ !cancelled() && (needs.vendor-dependabot.result == 'success' || needs.vendor-dependabot.result == 'skipped') }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.actor == 'dependabot[bot]' && github.head_ref || '' }}
+          ref: ${{ needs.vendor-dependabot.outputs.commit }}
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v7.0.0
@@ -59,20 +65,6 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
-      - name: Vendor JavaScript for Dependabot
-        if: github.actor == 'dependabot[bot]' && github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          go run ./scripts/vendorjs
-          git add internal/
-          if ! git diff --staged --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "vendor: update embedded JavaScript assets [dependabot skip]"
-            git push origin "HEAD:${{ github.head_ref }}"
-          fi
-
       - name: Check bundled JavaScript matches third_party/js
         run: go run ./scripts/vendorjs -check
 
@@ -92,3 +84,55 @@ jobs:
         run: |
           go run ./scripts/generate_release_notes.go
           go run ./cmd/nida check --site ./docs
+
+  vendor-dependabot:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/npm_and_yarn/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.vendor.outputs.commit }}
+    steps:
+      - name: Check out trusted vendor tool
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Check out Dependabot changes
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: update
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: base/go.mod
+          cache: false
+
+      - name: Vendor JavaScript for Dependabot
+        id: vendor
+        working-directory: update
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          GO111MODULE: "off"
+          GOWORK: "off"
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ../base/scripts/vendorjs/main.go
+          git add internal/
+          if ! git diff --staged --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "vendor: update embedded JavaScript assets [dependabot skip]"
+            git push origin "HEAD:refs/heads/${HEAD_REF}"
+          fi
+          printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"

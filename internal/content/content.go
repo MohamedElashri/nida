@@ -29,10 +29,14 @@ func Discover(siteRoot string, cfg config.SiteConfig) ([]Page, []Section, error)
 	if err := safepath.EnsureNoSymlinkPath(absSiteRoot, contentRoot); err != nil {
 		return nil, nil, fmt.Errorf("check content dir %q: %w", cfg.ContentDir, err)
 	}
-	return discoverAll(contentRoot, cfg)
+	outputRoot, err := safepath.Join(absSiteRoot, cfg.OutputDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve output dir %q: %w", cfg.OutputDir, err)
+	}
+	return discoverAll(contentRoot, cfg, outputRoot, safepath.PublicationStatePath(outputRoot))
 }
 
-func discoverAll(contentRoot string, cfg config.SiteConfig) ([]Page, []Section, error) {
+func discoverAll(contentRoot string, cfg config.SiteConfig, generatedRoots ...string) ([]Page, []Section, error) {
 	type fileEntry struct {
 		path     string
 		isIndex  bool
@@ -51,6 +55,9 @@ func discoverAll(contentRoot string, cfg config.SiteConfig) ([]Page, []Section, 
 		}
 
 		if d.IsDir() {
+			if slices.Contains(generatedRoots, path) {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {

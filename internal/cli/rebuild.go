@@ -2,18 +2,13 @@ package cli
 
 import (
 	"fmt"
-	"path"
-	"path/filepath"
-	"strings"
 
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/feeds"
-	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
-	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/searchindex"
 	"github.com/MohamedElashri/nida/internal/site"
 	"github.com/MohamedElashri/nida/internal/sitemap"
@@ -43,38 +38,6 @@ func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit 
 		return buildResult{}, err
 	}
 	return buildResult{cfg: cfg, path: path, state: state, pages: pages}, nil
-}
-
-// buildArtifactList is the migration preflight inventory. The migration
-// command can prepare a site before an optional Sass compiler is installed.
-func buildArtifactList(cfg config.SiteConfig, index site.SiteIndex) []output.Artifact {
-	artifacts := make([]output.Artifact, 0, 5)
-	for _, name := range feeds.Filenames(cfg, index) {
-		artifacts = append(artifacts, output.Artifact{Path: name})
-	}
-	if cfg.Sitemap.Enabled {
-		artifacts = append(artifacts, output.Artifact{Path: cfg.Sitemap.Filename})
-	}
-	if cfg.Robots.Enabled {
-		artifacts = append(artifacts, output.Artifact{Path: cfg.Robots.Filename})
-	}
-	if cfg.Search.Enabled {
-		artifacts = append(artifacts, output.Artifact{Path: cfg.Search.Filename})
-	}
-	// Bundle files, so one named index.html cannot replace a page.
-	// Bundles sharing a file name are reported when they are copied.
-	seen := map[string]bool{}
-	for _, page := range index.AllPages {
-		dir := strings.TrimPrefix(route.Dir(page.URL), "/")
-		for _, res := range page.Resources {
-			name := path.Join(dir, filepath.ToSlash(res))
-			if !seen[name] {
-				seen[name] = true
-				artifacts = append(artifacts, output.Artifact{Path: name, Name: fmt.Sprintf("bundle file %q of page %q", res, page.URL)})
-			}
-		}
-	}
-	return artifacts
 }
 
 func generatedFiles(result buildResult) ([]feeds.Output, error) {
