@@ -4,4 +4,4 @@ package bundled
 
 // TemmlVersion is the bundled Temml release, whose script is in package
 // mathml and whose stylesheets and fonts are here.
-const TemmlVersion = "0.14.0"
+const TemmlVersion = "0.14.1"
