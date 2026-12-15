@@ -42,7 +42,7 @@ Shared templates are parsed into every renderable template, so common definition
 
 ## Rendering Order
 
-`render.RenderSite` loads templates, builds theme data, and renders:
+`render.RenderSiteWithImages` loads templates and data, builds theme data, and renders the following pages.
 
 1. section pages
 2. content pages
@@ -76,7 +76,7 @@ Section template selection follows this order:
 
 If none of these exist, rendering fails with a message asking for `section.html`.
 
-The root section can render without pagination. Non-root sections with pagination render page one at the section URL and page two onward under the configured pagination path.
+All section lists, including the homepage, use the section's `paginate_by` or fall back to the config. The first page uses the section URL. Later pages use the configured pagination path. `.Paginator` is available only when there is more than one page.
 
 ## Theme Chain
 

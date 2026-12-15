@@ -9,6 +9,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
 	"github.com/MohamedElashri/nida/internal/config"
@@ -42,7 +43,10 @@ func (e Error) Error() string {
 }
 
 func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup markdown.PathLookup) error {
-	checker := checker{lookup: lookup}
+	checker := checker{
+		lookup: lookup,
+		parser: goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote)).Parser(),
+	}
 	for _, page := range pages {
 		if page.Draft && !cfg.Drafts {
 			continue
@@ -69,17 +73,18 @@ func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Secti
 }
 
 type checker struct {
+	parser parser.Parser
 	lookup markdown.PathLookup
 	issues []Issue
 }
 
 func (c *checker) checkDocument(relativePath, body string) {
-	if strings.TrimSpace(body) == "" {
+	// Goldmark keeps the source bytes of link and image destinations.
+	if !strings.Contains(body, "@/") {
 		return
 	}
 
-	engine := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote))
-	doc := engine.Parser().Parse(text.NewReader([]byte(body)))
+	doc := c.parser.Parse(text.NewReader([]byte(body)))
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil

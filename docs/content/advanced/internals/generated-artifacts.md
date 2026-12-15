@@ -9,7 +9,7 @@ Generated artifacts are files that are not direct renders of content templates. 
 
 ## Artifact List
 
-The build includes artifact paths for enabled features before writing:
+The write plan includes artifact paths for enabled features:
 
 - the Atom feed (`[feed]`) and the optional RSS feed (`[rss]`)
 - section feeds and taxonomy term feeds
@@ -17,7 +17,7 @@ The build includes artifact paths for enabled features before writing:
 - robots
 - search index
 
-That list is passed to `output.ValidateWritePlan` so conflicts fail before output is touched.
+Each artifact claims its path in the same write plan as pages and assets. A conflict stops the build before the staged tree replaces the published output.
 
 ## Feeds
 
@@ -30,9 +30,9 @@ Site feeds start from `state.Index.AllPages`, which is already sorted and filter
 - one for each section with `generate_feeds = true`, written at `<section>/feed.xml` (and `<section>/rss.xml`), including pages in nested sections
 - one for each term of a taxonomy with `feed = true`, such as `tags/go/feed.xml`
 
-Scoped feeds use the site feed's filename and limit. `feeds.Filenames` returns the same list of paths so the build can validate and clean them up.
+Scoped feeds use the site feed's filename and limit. `feeds.Filenames` exposes the same paths for migration checks.
 
-Entries use the page `description` as the summary, falling back to `.Page.Summary`. Atom `updated` uses the page's `updated` date when it is newer than `date`. Links inside entry HTML are made absolute with `resolveURL`, which resolves them the way a browser would against the page URL.
+Entries use the page `description` as the summary, falling back to `.Page.Summary`. Atom `updated` uses the page's `updated` date when it is newer than `date`. Git-based updates can supply that value when enabled. Links inside entry HTML are made absolute with `resolveURL`, which resolves them the way a browser would against the page URL.
 
 When changing feed behavior, test date formatting, empty dates, author fallback, limit handling, scoped feed paths, and canonical URL construction.
 
@@ -42,7 +42,7 @@ When changing feed behavior, test date formatting, empty dates, author fallback,
 
 The sitemap uses rendered page canonical URLs, deduplicates them, sorts output by URL, and adds `lastmod` when a rendered route matches a content page with a date.
 
-This means redirects and generated pages can appear if they have canonical URLs. If that behavior changes, update sitemap tests and think through alias pages and pagination redirects.
+Alias and pagination redirects contribute their canonical targets, which are deduplicated. The 404 page is excluded. Test these cases when changing sitemap behavior.
 
 ## Robots
 
@@ -64,10 +64,7 @@ To add a generated artifact:
 
 1. add config for enabling and output filename
 2. add defaults and validation
-3. include the path in full build write-plan validation
-4. write the artifact after rendered pages
-5. include it in incremental rebuild artifact lists
-6. remove stale output when config disables it
-7. document the config key and output behavior
+3. emit the artifact through the shared write plan used by builds, preview rebuilds, and checks
+4. document the config key and output behavior
 
 Generated artifacts often depend on the whole site, so avoid updating only the changed page in serve mode unless the artifact is explicitly local to that page.

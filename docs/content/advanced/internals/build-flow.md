@@ -5,18 +5,18 @@ weight = 10
 template = "page"
 +++
 
-The build flow starts in `internal/cli`. `nida build`, `nida check`, and the first pass of `nida serve` share the same core path, so build changes usually affect all three.
+The build flow starts in `internal/cli`. Builds, checks, and preview rebuilds share the same rendering and output producers.
 
 ```mermaid
 flowchart LR
   CLI[cli: flags and overrides] --> CFG[config.Load]
-  CFG --> SITE[site.Load]
+  CFG --> SITE[site.LoadForBuild]
   SITE --> MD[markdown: shortcodes, images, TOC]
-  MD --> IDX[site.BuildIndex]
-  IDX --> REN[render.RenderSite]
-  REN --> PLAN[plan pages, generated files, static assets and bundles]
-  PLAN --> OUT[stage and publish]
-  PLAN --> CHECK[report conflicts]
+  MD --> IDX[site index and routes]
+  IDX --> REN[render.RenderSiteWithImages]
+  REN --> PLAN[plan pages, assets, bundles, and artifacts]
+  PLAN --> OUT[build: stage and publish]
+  PLAN --> CHECK[check: validate destinations in memory]
 ```
 
 ## Entry points
@@ -30,6 +30,7 @@ flowchart LR
 | `build` | Runs the full build and writes output. |
 | `check` | Runs the build up to the write plan, with diagnostics forced on, and writes nothing. |
 | `serve` | Builds, serves, watches, and rebuilds. |
+| `migrate` | Converts a supported source site and can validate the result with the same plan as `check`. |
 | `version` | Prints build metadata from `internal/buildinfo`. |
 
 Flags shared by commands are registered by `addSiteFlags` (`--site`, `--config`) and `addContentFlags` (`--drafts`, `--future`, `--base-url`, `--output`). Parsed values are stored in `commandOptions`.
@@ -39,11 +40,11 @@ Flags shared by commands are registered by `addSiteFlags` (`--site`, `--config`)
 `runBuild` calls `buildSite`:
 
 1. `loadCommandConfig` loads config, collects unknown-key warnings, and applies command-line overrides.
-2. `site.Load` discovers content, applies git dates when `updated_from_git` is set, runs diagnostics when enabled, loads shortcodes, translations, and the image resolver, renders Markdown in parallel, and builds the site index.
-3. `render.RenderSite` loads templates and data files, then renders sections, pages (in parallel), taxonomy pages, and the 404 page.
-4. The output plan records the destination of every page, generated file, static asset, and bundle resource. Enabled asset transformations contribute their actual output names.
-5. The build writes to a staging directory and rewrites references to fingerprinted assets.
-6. Only a complete build replaces the output directory. A process-owned lock protects replacement and the sibling publication state retains the last output across an interruption.
+2. `publishSite` opens a staging tree and starts a shared output plan. `site.LoadForBuild` discovers and filters content, applies optional Git dates and diagnostics, renders Markdown in parallel, and builds the site index.
+3. `render.RenderSiteWithImages` loads templates and data files, then renders sections, content pages (in parallel), taxonomy pages, and the 404 page. Shortcodes and layouts send generated image derivatives to the plan as they render.
+4. `emitSite` claims rendered page paths, then stages static assets and builds the fingerprint manifest. It rewrites matching references in static HTML in staging and in rendered pages before writing them.
+5. Generated artifacts and bundle resources claim paths in the same plan. Image diagnostics, when enabled, check the completed plan.
+6. A successful build replaces the output directory. A publication lock serializes writers, and the sibling journal lets the next build recover from an interruption.
 
 `runBuild` prints the page and route counts and the elapsed time. The returned `buildResult` holds the config, config path, `site.State`, and rendered pages; serve mode keeps it as the baseline for rebuilds.
 
@@ -63,7 +64,7 @@ Command-line options are applied after config loading:
 | `--output`, `-o` | Replaces `output_dir` |
 | `--port`, `-p` | Replaces `server.port` |
 
-When `--base-url` or `--output` is used, `config.Validate` runs again, because the first validation happened before the overrides.
+After `--base-url` or `--output` overrides, Nida reruns `config.Validate` and `config.ValidateOutputConfig` on the effective config.
 
 ## Where to change things
 

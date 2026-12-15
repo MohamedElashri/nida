@@ -35,7 +35,7 @@ nida new posts/trip-report
 
 Creates a content file from an archetype. A path ending in `.md` creates that file. A path without `.md` creates a page bundle, `posts/trip-report/index.md`. The path is relative to the content directory, and Nida refuses to overwrite existing files.
 
-Nida looks for `archetypes/<section>.md`, then `archetypes/default.md`, first in the site and then in each theme. Without either, it uses:
+Nida tries `archetypes/<section>.md` for the top-level section, then `archetypes/default.md`. For each name it checks the site, the active theme, and its parents in that order. The built-in fallback produces front matter like this.
 
 ```toml
 +++
@@ -69,6 +69,7 @@ Flags:
 - `--future`, `-f`: include pages dated in the future
 - `--base-url`: override `base_url`, for example for preview deployments
 - `--output`, `-o`: override `output_dir` (relative to the site root)
+- `--compile-sass` runs the local Sass compiler for enabled entry points on trusted sites.
 
 ## Serve
 
@@ -88,8 +89,9 @@ Flags:
 - `--base-url`: override `base_url`, for example for preview deployments
 - `--output`, `-o`: override `output_dir` (relative to the site root)
 - `--port`, `-p`: override the configured server port
+- `--compile-sass` runs the local Sass compiler for enabled entry points on trusted sites.
 
-When a previous publication is available, preview serves it while the initial rebuild runs. Later rebuilds reuse unchanged image variants. Ctrl+C cancels the build and closes preview.
+Preview can serve existing output during the initial refresh when its publication marker matches the selected base URL and draft and future settings. Rebuilds reuse unchanged Markdown within the preview session and responsive image variants from the publication cache. Ctrl+C cancels the build and closes preview.
 
 On Linux, preview uses a shorter wait for completed writes and atomic saves. Files that stay open after a write still trigger a refresh.
 
@@ -100,13 +102,13 @@ nida check ./my-site
 nida check --site ./my-site --external
 ```
 
-Plans the full site without writing files. It processes enabled asset transformations to find the paths they produce. It reports unknown config keys, broken `@/` links, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output path conflicts, including names that differ only by case or Unicode normalization. It exits with status 1 if any of these fail. Content [diagnostics](@/reference/config.md#diagnostics) always run here, whatever `diagnostics.enabled` says. It is a good fit for CI and pre-commit hooks.
+Plans the full site without writing output. It checks asset output paths, broken `@/` links, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output conflicts, including files whose names differ only by case or Unicode normalization. Validation errors exit with status 1. Unrecognized config keys produce warnings and allow validation to continue. Content [diagnostics](@/reference/config.md#diagnostics) run regardless of `diagnostics.enabled`.
 
 Use root-relative or absolute image URLs in custom 404 pages so assets resolve from nested missing URLs.
 
 `--external` also requests every external link in page content (HEAD, falling back to GET) and fails on network errors or HTTP 4xx/5xx. It needs network access, so it is opt-in. The checker connects directly to public addresses, including when a link redirects. Use `--allow-private-links` with `--external` to check trusted private links or use the environment’s HTTP proxy.
 
-Flags: `--site`/`-s`, `--config`/`-c`, `--drafts`/`-d`, `--future`/`-f`, `--external`, and `--allow-private-links`.
+Check accepts `--site`/`-s`, `--config`/`-c`, `--drafts`/`-d`, `--future`/`-f`, `--external`, `--allow-private-links`, and `--compile-sass`.
 
 ## Migrate
 
@@ -115,7 +117,7 @@ nida migrate ./old-site ./new-site
 nida migrate --from jekyll --dry-run ./old-site ./new-site
 ```
 
-Converts a Hugo, Jekyll, Zola, Eleventy, or Pelican site into a new Nida site in `DEST`. The source is only read, never changed, and `DEST` must not exist or be empty. When it finishes, the new site has a `config.toml`, converted content, copied static files, templates that build, and a `MIGRATION.md` report listing every change and everything left to do. See [Migrating to Nida](@/guide/migrating.md) for what each generator converts.
+Converts a Hugo, Jekyll, Zola, Eleventy, or Pelican site into a new Nida site in `DEST`. Nida reads the source and writes a separate site. `DEST` must be a new path or an empty directory for a real migration. The result includes a `config.toml`, converted content, copied static files, templates, and a `MIGRATION.md` report with the validation result and work that remains. See [Migrating to Nida](@/guide/migrating.md) for what each generator converts.
 
 Flags:
 
@@ -125,7 +127,7 @@ Flags:
 - `--no-check` skips in-memory validation of the converted site.
 - `--compile-sass` runs the local Sass compiler during migration validation. Use it with trusted input. By default the check defers Sass and records any incomplete validation in the report.
 
-`nida migrate` exits with status 0 when the new site was written, even if the site does not build yet; the summary line and the report say so. It exits with status 1 when it cannot read the source or write `DEST`.
+A completed migration or dry run exits with status 0. Review the report and summary for validation failures or incomplete checks. Invalid arguments, source errors, and migration or publication failures exit with status 1.
 
 ## Version
 

@@ -7,18 +7,19 @@ template = "page"
 
 `nida migrate` lives in `internal/migrate`. It reads a site built for another generator and writes a new Nida site to an empty directory. The design rests on three rules:
 
-1. **Never touch the source, and never write half a site.** A source reads everything into a plan first. Files are written only after planning succeeds, and only into a directory that was empty.
-2. **Use Nida's own code to check the result.** URLs come from Nida's router, and templates count as working only once the site builds with them. Nothing relies on predicting Nida's behavior.
-3. **Every loss is reported.** If something can't be converted, it goes in `MIGRATION.md` with its file and line. Nothing is dropped silently.
+1. Read the source into a plan. Apply the plan in a temporary directory, then publish to the destination after writing the report.
+2. Use Nida's router and an optional validation callback to check URLs and translated layouts.
+3. Record changes and items that need attention in `MIGRATION.md` with the source file and line when available.
 
 ```mermaid
 flowchart LR
   DET[pickSource: Detect scores] --> PLAN[Source.Plan fills a Plan]
   PLAN --> FIN[finishPlan: sections, config.toml, raw HTML]
-  FIN --> APPLY[Plan.apply writes DEST]
+  FIN --> APPLY[Plan.apply writes staging files]
   APPLY --> URLS[fixURLs: route with Nida, add path or aliases]
   URLS --> TPL[chooseTemplates: translated or starter]
   TPL --> REP[MIGRATION.md]
+  REP --> PUB[publish converted site]
 ```
 
 ## Sources
@@ -42,14 +43,14 @@ type Source interface {
 | `Copy(dest, origin)` | A file copied unchanged, such as a static asset or page bundle resource. |
 | `Write(dest, data, origin)` | A generated file. |
 | `Preserve(origin)` | A file with no Nida equivalent, such as a layout, copied to `_migration/original/` for reference. |
-| `Template(name, data)` | A translated template. It is used only if the site builds with the whole translated set. |
+| `Template(name, data)` | A translated template candidate. Layout validation can select the starter set instead. |
 | `Placeholder(name, file, line)` | A shortcode Nida has no template for. It renders a visible "needs a template" box instead of breaking the build. |
 | `Config` | The `config.toml` builder: `Set`, `Table`, `Taxonomy`. Keys come out in the order they were set. |
 | `Report.Add(severity, file, line, ...)` | A note for `MIGRATION.md`. |
 
-Two destinations claiming the same path are not an error. The second one is reported as needing manual work, so one bad file can't stop the whole migration. The same goes for a destination outside the new site (`../`), and for a source path that leaves the old site, directly or through a symlink at any level: each is refused with a report note. If writing fails partway, `Run` empties DEST again so the migration can be rerun.
+If two files claim the same destination, the first is kept and the second is reported. The report also records destinations outside the new site and rejected source paths. `Run` writes to a temporary directory, then publishes it to DEST after writing the report. An interrupted or failed write leaves existing destination files in place.
 
-`Walk` skips version control directories everywhere, dependency and cache directories such as `node_modules/` everywhere, and `vendor/`, `.cache/`, and `.bundle/` only at the top of the site. Skipped directories inside a migrated tree, such as `static/node_modules/`, are reported.
+`Walk` excludes version control directories, a destination nested within the source, and common tooling directories at the site root. It reports skipped nested dependency, cache, or hidden directories and any symlink entries.
 
 ## Editing content
 
@@ -62,7 +63,7 @@ Two destinations claiming the same path are not an error. The second one is repo
 - **Files without front matter** get TOML front matter when a key is first set. Nida requires front matter on every content file.
 - **Formatting:** CRLF line endings and trailing spaces after delimiters are handled. Output keeps the file's line endings.
 
-`RewriteProse` (`body.go`) applies a rewrite to Markdown prose only. Fenced code blocks and inline code spans pass through untouched, so a shortcode shown as an example in a code block is never converted. It deliberately matches Nida's own shortcode scanner rather than full CommonMark: indented (four-space) code blocks count as prose, because Nida runs shortcodes there too, and so did Hugo.
+`RewriteProse` (`body.go`) applies a rewrite to Markdown prose only. Fenced code blocks and inline code spans pass through untouched, so a shortcode shown as an example in a code block is never converted. The migration rewriter can still treat indented code as prose. Nida's build-time shortcode scanner separately protects indented code blocks and HTML comments.
 
 `NormalizeDate` rewrites dates Nida can't read, such as Jekyll's `2024-05-01 10:00:00 -0500`, into RFC 3339 or a TOML date.
 
@@ -81,7 +82,7 @@ Two destinations claiming the same path are not an error. The second one is repo
 
 A fix never takes a URL that something else serves: another page, a section, a taxonomy page, an alias, a feed, the sitemap, `robots.txt`, the search index, or a static file. A collision is reported instead. Pages that move back to their old URLs free the ones Nida gave them first, so two pages can trade URLs. The pass also reports page bundles whose resources would overwrite each other, which can happen when pages are written as files such as `/posts/a.html` and `/posts/b.html`. Old URLs are cleaned before comparison: the scheme and host are dropped, percent escapes are decoded, and a trailing `index.html` becomes its directory. Sources should still emit `[permalinks]` patterns that reproduce the old scheme, so only exceptions need a `path`.
 
-`chooseTemplates` tries the translated templates first, if there are any. If the site doesn't build with them, it switches to the starter templates in `internal/migrate/starter/`, keeps the translations in `_migration/translated-templates/`, and reports why. The build check is passed in by the CLI, because the build code lives outside this package.
+`chooseTemplates` tries translated templates first. A layout rendering failure selects the starter templates and preserves the translations in `_migration/translated-templates/`. Incomplete Sass checks and validation failures outside the layouts are reported without discarding the translated templates. The CLI supplies the check callback.
 
 ## Testing a source
 

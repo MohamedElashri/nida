@@ -2,16 +2,36 @@ package pipeline
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
-func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifest) error {
+// HTMLRewriter returns a function safe to use concurrently on output files.
+// It returns nil when there are no asset references to rewrite.
+func HTMLRewriter(baseURL string, manifest Manifest) func(path, source string) string {
 	if len(manifest) == 0 {
+		return nil
+	}
+	site, err := url.Parse(baseURL)
+	if err != nil {
+		return nil
+	}
+	return func(path, source string) string {
+		if isHTMLFile(path) {
+			return rewriteHTML(source, manifest, site, path)
+		}
+		return source
+	}
+}
+
+// RewriteStagedHTML rewrites static HTML already copied into the staging tree.
+// Rendered pages are still in memory and use the same rewrite before writing.
+func RewriteStagedHTML(siteRoot, stage string, rewrite func(path, source string) string) error {
+	if rewrite == nil {
 		return nil
 	}
 
@@ -20,7 +40,7 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 		return fmt.Errorf("resolve site root: %w", err)
 	}
 
-	outputDir, err := safepath.Join(absSiteRoot, cfg.OutputDir)
+	outputDir, err := safepath.Join(absSiteRoot, stage)
 	if err != nil {
 		return fmt.Errorf("resolve output dir: %w", err)
 	}
@@ -32,9 +52,7 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 		if d.IsDir() {
 			return nil
 		}
-		switch strings.ToLower(filepath.Ext(path)) {
-		case ".html", ".htm", ".xhtml", ".shtml":
-		default:
+		if !isHTMLFile(path) {
 			return nil
 		}
 
@@ -47,8 +65,9 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 		if err != nil {
 			return err
 		}
-		rewritten := rewriteHTML(string(data), manifest, cfg.BaseURL, filepath.ToSlash(rel))
-		if rewritten == string(data) {
+		source := string(data)
+		rewritten := rewrite(filepath.ToSlash(rel), source)
+		if rewritten == source {
 			return nil
 		}
 
@@ -58,4 +77,13 @@ func RewriteOutputFiles(siteRoot string, cfg config.SiteConfig, manifest Manifes
 
 		return nil
 	})
+}
+
+func isHTMLFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".html", ".htm", ".xhtml", ".shtml":
+		return true
+	default:
+		return false
+	}
 }

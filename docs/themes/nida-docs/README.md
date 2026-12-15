@@ -13,7 +13,9 @@ dark mode, translations, and data files.
 | `edit_url` | site config | Shows an "Edit this page" link. |
 | `updated_from_git` | site config | Shows a "Last updated" date. |
 | `[search] enabled` | site config | Enables the search dialog (Ctrl K or `/`). |
-| `[markdown] math` | site config | Renders TeX to MathML at build time. With math on, every page gets Nida's bundled math stylesheet. Mermaid diagrams are rendered to SVG at build time and follow the light and dark color schemes. |
+| `[markdown] math` | site config | Renders TeX to MathML at build time. The theme includes the math stylesheet selected by `markdown.math_font` on each page. |
+
+Mermaid diagrams render to SVG at build time and follow the theme's light and dark color schemes.
 
 ## Data files
 

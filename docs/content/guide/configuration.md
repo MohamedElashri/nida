@@ -43,7 +43,7 @@ Nida warns about keys it does not recognize, so typos show up in the build outpu
 
 ## Site identity
 
-`base_url` must be an absolute `http` or `https` URL. Nida uses it for canonical URLs, feeds, the sitemap, and the `.BasePath` template value. When it contains a path, such as `https://example.com/blog/`, every generated link includes that path.
+`base_url` must be an absolute `http` or `https` URL. Nida uses it for canonical URLs, feeds, the sitemap, and the `.BasePath` template value. When it contains a path, such as `https://example.com/blog/`, use `.BasePath` for route links and `asset` for static assets in templates. Nida adds the prefix when it resolves `@/` links.
 
 `language` sets the page language and text direction: `ar`, `fa`, `he`, `ur`, and a few others render right-to-left. It also picks the [translation files](@/reference/config.md#translations) for theme strings.
 

@@ -45,15 +45,15 @@ func TestRewriteCSSWithoutBasePath(t *testing.T) {
 	}
 }
 
-func TestFinishStylesheetsWritesImportsFirst(t *testing.T) {
+func TestEmitStylesheetsWritesImportsFirst(t *testing.T) {
 	out := t.TempDir()
 	manifest := Manifest{"fonts/a.woff2": "fonts/a.11111111.woff2"}
 	pending := []pendingStylesheet{
 		{rel: "main.css", data: []byte(`@import "theme.css";body{font:1em x}`)},
 		{rel: "theme.css", data: []byte(`@font-face{src:url(fonts/a.woff2)}`)},
 	}
-	if err := finishStylesheets(out, pending, manifest, ""); err != nil {
-		t.Fatalf("finishStylesheets: %v", err)
+	if err := emitStylesheets(pending, manifest, "", testFileEmitter(out)); err != nil {
+		t.Fatalf("emitStylesheets: %v", err)
 	}
 
 	theme := readOutput(t, out, manifest["theme.css"])
@@ -66,22 +66,22 @@ func TestFinishStylesheetsWritesImportsFirst(t *testing.T) {
 	}
 }
 
-func TestFinishStylesheetsSurvivesImportCycle(t *testing.T) {
+func TestEmitStylesheetsSurvivesImportCycle(t *testing.T) {
 	out := t.TempDir()
 	manifest := Manifest{}
 	pending := []pendingStylesheet{
 		{rel: "a.css", data: []byte(`@import "b.css";`)},
 		{rel: "b.css", data: []byte(`@import "a.css";`)},
 	}
-	if err := finishStylesheets(out, pending, manifest, ""); err != nil {
-		t.Fatalf("finishStylesheets: %v", err)
+	if err := emitStylesheets(pending, manifest, "", testFileEmitter(out)); err != nil {
+		t.Fatalf("emitStylesheets: %v", err)
 	}
 	if manifest["a.css"] == "" || manifest["b.css"] == "" {
 		t.Fatalf("expected both stylesheets fingerprinted, manifest %v", manifest)
 	}
 }
 
-func TestProcessFingerprintsAssetsReferencedFromCSS(t *testing.T) {
+func TestEmitStaticFingerprintsAssetsReferencedFromCSS(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "static", "site.css"), `@font-face{src:url("fonts/a.woff2") format("woff2")}`)
 	writeFile(t, filepath.Join(dir, "static", "fonts", "a.woff2"), "font bytes")
@@ -93,11 +93,11 @@ func TestProcessFingerprintsAssetsReferencedFromCSS(t *testing.T) {
 	cfg.Pipeline.Fingerprint = true
 	cfg.Pipeline.MinifyCSS = true
 
-	manifest, err := Process(dir, cfg)
+	out := filepath.Join(dir, cfg.OutputDir)
+	manifest, err := EmitStatic(dir, cfg, testFileEmitter(out), EmitOptions{})
 	if err != nil {
-		t.Fatalf("Process: %v", err)
+		t.Fatalf("EmitStatic: %v", err)
 	}
-	out := filepath.Join(dir, "public")
 	font := manifest["fonts/a.woff2"]
 	css := readOutput(t, out, manifest["site.css"])
 	if !strings.Contains(css, filepath.Base(font)) {
@@ -108,8 +108,8 @@ func TestProcessFingerprintsAssetsReferencedFromCSS(t *testing.T) {
 	if want := "site." + hex.EncodeToString(sum[:])[:8] + ".css"; manifest["site.css"] != want {
 		t.Fatalf("site.css fingerprint %s does not hash the rewritten bytes (want %s)", manifest["site.css"], want)
 	}
-	if _, err := os.Stat(filepath.Join(out, "site.css")); !os.IsNotExist(err) {
-		t.Fatalf("unfingerprinted site.css should not be written, stat err %v", err)
+	if original := readOutput(t, out, "site.css"); !strings.Contains(original, `url("fonts/a.woff2")`) {
+		t.Fatalf("unfingerprinted site.css lost its original reference: %q", original)
 	}
 
 	var written Manifest

@@ -1,29 +1,29 @@
 package content
 
-import (
-	"math"
-	"strings"
-	"unicode"
-)
+import "unicode"
 
 const wordsPerMinute = 200
 
-func EstimateReadingTime(markdown string) int {
-	words := countWords(markdown)
-	if words == 0 {
-		return 0
+// ReadingTime converts a word count to minutes, rounded up.
+func ReadingTime(words int) int {
+	minutes := words / wordsPerMinute
+	if words%wordsPerMinute > 0 {
+		minutes++
 	}
-	return int(math.Ceil(float64(words) / wordsPerMinute))
+	return minutes
 }
 
 // CountWords counts runs of letters and digits, which works for scripts that
 // separate words with spaces, including Arabic.
 func CountWords(text string) int {
-	return countWords(text)
-}
-
-func countWords(text string) int {
-	return len(strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-	}))
+	words := 0
+	inWord := false
+	for _, r := range text {
+		isWord := unicode.IsLetter(r) || unicode.IsNumber(r)
+		if isWord && !inWord {
+			words++
+		}
+		inWord = isWord
+	}
+	return words
 }

@@ -49,7 +49,7 @@ content/posts/launching-nida/
 
 If the page route is `/posts/launching-nida/`, `screenshot.png` is copied into `public/posts/launching-nida/screenshot.png`.
 
-With `pipeline.images.enabled`, `pipeline.ResizeVariants` also writes width variants next to each copied JPEG, PNG, or GIF resource, such as `screenshot.480w.png`. Files that cannot be decoded are copied without variants.
+With `pipeline.images.enabled`, the shared image batch also writes width variants next to each copied JPEG, PNG, or GIF resource, such as `screenshot.480w.png`. Files that cannot be decoded are copied without variants.
 
 ## Asset Pipeline
 
@@ -78,7 +78,7 @@ Fingerprinting reads a file, hashes it with SHA-256, uses the first eight hex ch
 style.css -> style.1a2b3c4d.css
 ```
 
-The manifest maps original relative paths to fingerprinted relative paths. After processing, `RewriteOutputFiles` rewrites matching references in generated HTML.
+The manifest maps original relative paths to fingerprinted relative paths. The write plan claims rendered page paths before static processing. Once the manifest is ready, Nida rewrites matching URLs in rendered pages in memory and writes each page to staging. Static HTML already in staging uses the same rewrite.
 Relative references use the document URL or the first HTML `<base href>`. A base on another origin leaves its asset references unchanged. Same-origin absolute asset URLs can be fingerprinted.
 
 Stylesheets are fingerprinted last. Static `.css` files and compiled SCSS are held back until every other asset has its hashed name. Their `url()` and `@import` references are then rewritten, whether they are relative to the stylesheet or site-relative under the `base_url` path, keeping any `?query` or `#fragment`. Only after that is each stylesheet hashed, so a font or image referenced from CSS is served under its fingerprinted name and the stylesheet's hash covers the bytes that are served. A stylesheet that imports another waits for it; an import cycle is written with the references that are already known. `data:` URIs and absolute URLs are left alone.
@@ -92,7 +92,7 @@ For example:
 }
 ```
 
-Manifest keys and values are relative to the output root and do not include `base_url` path prefixes. Template helpers such as `asset` emit base-path-aware URLs before rewriting; `RewriteOutputFiles` preserves that prefix when it swaps in fingerprinted filenames.
+Manifest keys and values are relative to the output root and do not include `base_url` path prefixes. Template helpers such as `asset` emit base-path-aware URLs before rewriting; the HTML rewrite preserves that prefix when it swaps in fingerprinted filenames.
 
 The HTML rewrite handles common `href`, `src`, and `srcset` attributes for CSS, JS, images, and SVG links. `srcset` candidates are rewritten one URL at a time. It tokenizes HTML so text examples are left intact.
 
@@ -100,12 +100,12 @@ The HTML rewrite handles common `href`, `src`, and `srcset` attributes for CSS, 
 
 SCSS compilation requires the external `sass` CLI.
 
-Nida compiles non-partial `.scss` and `.sass` files from:
+With SCSS enabled and `--compile-sass` set, Nida compiles top-level entry points with `.scss` and `.sass` extensions. Filenames starting with `_` are partials. Nida looks for entry points in these directories.
 
 - theme `scss/`
 - site static SCSS entry directory, usually `static/css`
 
-Output is written under the configured SCSS entry directory in the output root. Compilation uses compressed output and no source maps.
+Compiled files go under the configured SCSS entry directory in staging. Sass uses compressed output and skips source maps. Validation reserves known stylesheet paths when Sass is deferred.
 
 ## Image Processing
 
@@ -142,6 +142,6 @@ Add tests for:
 - output paths staying inside the output root
 - manifest contents
 - HTML rewrite behavior
-- interaction with incremental rebuilds
+- stale output cleanup during preview rebuilds
 
 Pipeline behavior often touches filesystem and rendered HTML assumptions, so test package behavior directly before relying on CLI coverage.

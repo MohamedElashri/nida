@@ -41,6 +41,14 @@ func TestCheckAcceptsInternalLinkWithFragment(t *testing.T) {
 	}
 }
 
+func TestCheckReportsBrokenReferenceStyleImage(t *testing.T) {
+	page := diagnosticPage("posts/hello.md", "![Missing][photo]\n\n[photo]: <@/posts/missing.md>\n")
+	err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
+	if err == nil || !strings.Contains(err.Error(), `broken internal link "@/posts/missing.md"`) {
+		t.Fatalf("expected broken internal image diagnostic, got %v", err)
+	}
+}
+
 func testConfig() config.SiteConfig {
 	cfg := config.DefaultSiteConfig()
 	cfg.ContentDir = "content"

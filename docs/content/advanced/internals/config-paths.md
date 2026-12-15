@@ -18,14 +18,13 @@ template = "page"
 5. decode TOML into the default config
 6. decode again with unknown fields disallowed, turning each unknown key into an entry in `cfg.Warnings`
 7. normalize values
-8. validate values
+8. validate values and check that output paths are separate from protected inputs and the selected config
 
 Starting from defaults means new optional fields should usually be added to `DefaultSiteConfig`, not patched after loading.
 
 ## Warnings
 
-`SiteConfig.Warnings` (tagged `toml:"-"`) collects problems that should not stop a build. Today that is unknown keys, reported as `unknown config key "markdown.hardwraps" is ignored`. The CLI prints them to stderr for `build`, `serve`, and `check`. Map-typed fields such as `extra`, `permalinks`, and image presets accept any key, so they never warn.
-
+`SiteConfig.Warnings` (tagged `toml:"-"`) stores unknown-key warnings such as `unknown config key "markdown.hardwraps" is ignored`. The CLI prints them to stderr for `build`, `serve`, and `check`. Names under `extra`, `permalinks`, and `pipeline.images.presets` are open-ended. Each preset still has defined fields, so a misspelled field under a preset can warn.
 
 ## Normalization
 
@@ -36,6 +35,7 @@ Starting from defaults means new optional fields should usually be added to `Def
 - SCSS entry directory
 - theme name and syntax theme
 - server host, `robots_meta`, and `edit_url`
+- image filter and compression names, preset names, and preset `sizes`
 
 When adding a config field, decide whether it is display text, a URL, a relative path, or an open-ended value. Only path-like fields should go through path cleaning.
 
@@ -52,25 +52,17 @@ When adding a config field, decide whether it is display text, a URL, a relative
 - valid server port
 - unique non-empty taxonomy names
 - safe relative paths for configured directories and filenames
-- an `output_dir` that is not, does not hold, and is not inside a source directory (content, templates, static, themes, data) or `.git`, since every build empties it first
+- separation between `output_dir` and each protected directory, including content, templates, static files, themes, data, translations, archetypes, and `.git`
 - safe theme name
 - safe SCSS entry path when SCSS is enabled
 
-Validation errors are collected and returned together, which is nicer for users editing a config file.
+`Validate` collects independent settings errors. `ValidateOutputConfig` also checks for filesystem aliases of protected directories and rejects an output directory that contains the selected config file. Publication validates the journal path before creating a staging tree.
 
 ## Safepath Contract
 
 Filesystem-facing packages should use `internal/safepath` when joining configured paths with the site root or output root.
 
-The usual pattern is:
-
-```go
-absSiteRoot, err := filepath.Abs(siteRoot)
-target, err := safepath.Join(absSiteRoot, cfg.ContentDir)
-err = safepath.EnsureNoSymlinkPath(absSiteRoot, target)
-```
-
-Use the relevant root for the operation. Content, templates, static files, and themes are checked under the site root. Rendered files and generated artifacts are checked under the output root.
+Join configured paths with `safepath.Join` and handle its error before using the path. Use `safepath.OpenFile` or `OpenDirectory` for source reads. Discovery uses rooted reads for neighboring content files and checks each file before opening it. The output plan validates destination ownership and writes through a rooted handle to the staging directory.
 
 ## Adding Config
 

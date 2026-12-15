@@ -407,3 +407,38 @@ func TestBuildIndexRegistersSynthesizedRootSection(t *testing.T) {
 		t.Fatal("expected a root section so the home page renders")
 	}
 }
+
+func TestBuildIndexKeepsPagesInTheirOwnSections(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	cfg.BaseURL = "https://example.com"
+	pages := []content.Page{
+		{RelativePath: "about.md", Slug: "about", Title: "About"},
+		{RelativePath: "guide/a.md", Slug: "a", Title: "Last", SectionPath: "guide"},
+		{RelativePath: "guide/b.md", Slug: "b", Title: "First", SectionPath: "guide"},
+		{RelativePath: "guide/advanced/c.md", Slug: "c", Title: "Advanced", SectionPath: "guide/advanced"},
+	}
+	sections := []content.Section{
+		{SectionPath: "", Title: "Home"},
+		{SectionPath: "guide", Title: "Guide", SortBy: "title", Weight: 2},
+		{SectionPath: "guide/advanced", Title: "Advanced"},
+		{SectionPath: "notes", Title: "Notes", Weight: 1},
+	}
+	index, _, err := BuildIndex(pages, sections, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := index.RootSection
+	if root == nil || len(root.Pages) != 1 || root.Pages[0].Slug != "about" {
+		t.Fatalf("unexpected root section: %+v", root)
+	}
+	if len(root.Sections) != 2 || root.Sections[0].SectionPath != "notes" || root.Sections[1].SectionPath != "guide" {
+		t.Fatalf("unexpected child sections: %+v", root.Sections)
+	}
+	guide := root.Sections[1]
+	if len(guide.Pages) != 2 || guide.Pages[0].Slug != "b" || guide.Pages[1].Slug != "a" {
+		t.Fatalf("unexpected guide pages: %+v", guide.Pages)
+	}
+	if len(guide.Sections) != 1 || len(guide.Sections[0].Pages) != 1 || guide.Sections[0].Pages[0].Slug != "c" {
+		t.Fatalf("unexpected nested sections: %+v", guide.Sections)
+	}
+}

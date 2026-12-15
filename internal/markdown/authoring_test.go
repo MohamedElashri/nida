@@ -1,6 +1,8 @@
 package markdown
 
 import (
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -278,6 +280,23 @@ func TestHeadingIDsAvoidLaterCustomIDs(t *testing.T) {
 	}
 }
 
+func TestRepeatedHeadingIDsSkipReservedSuffixes(t *testing.T) {
+	source := "# Foo\n# Foo\n# Foo 2 {#foo-2}\n# Foo\n# Foo\n# Foo 4 {#foo-4}\n# Foo\n"
+	result, err := RenderDocument(source, config.DefaultSiteConfig(), Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"foo", "foo-1", "foo-2", "foo-3", "foo-5", "foo-4", "foo-6"}
+	if len(result.TOC) != len(want) {
+		t.Fatalf("got %d headings, want %d", len(result.TOC), len(want))
+	}
+	for i, heading := range result.TOC {
+		if heading.ID != want[i] {
+			t.Errorf("heading %d ID = %q, want %q", i, heading.ID, want[i])
+		}
+	}
+}
+
 type testingShortcodes struct{}
 
 func (testingShortcodes) Has(name string) bool { return name == "badge" }
@@ -352,5 +371,40 @@ func TestShortcodeAfterCommentContainingFenceIsParsed(t *testing.T) {
 	_, err := RenderDocument(source, config.DefaultSiteConfig(), Env{})
 	if err == nil || !strings.Contains(err.Error(), "unknown shortcode \"example\"") {
 		t.Fatalf("shortcode after comment was not parsed: %v", err)
+	}
+}
+
+type pageImages map[string]int
+
+func (images pageImages) Image(_ string, page *content.Page) (ImageInfo, bool) {
+	width, ok := images[page.RelativePath]
+	return ImageInfo{Width: width, Height: 10}, ok
+}
+
+func TestRenderPagesKeepsDocumentStateSeparate(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	pages := []content.Page{
+		{RelativePath: "a/index.md", BodyMarkdown: "# Shared\n\n![A](photo.png) A[^note].\n\n[^note]: First"},
+		{RelativePath: "b/index.md", BodyMarkdown: "# Shared\n\n![B](photo.png) B[^note].\n\n[^note]: Second"},
+	}
+	env := Env{Images: pageImages{"a/index.md": 100, "b/index.md": 200}}
+	for _, procs := range []int{1, 2} {
+		t.Run(strconv.Itoa(procs), func(t *testing.T) {
+			old := runtime.GOMAXPROCS(procs)
+			defer runtime.GOMAXPROCS(old)
+			rendered, err := RenderPages(pages, cfg, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, page := range pages {
+				standalone, err := RenderItem(page, cfg, env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rendered[i]; got.BodyHTML != standalone.BodyHTML || got.Summary != standalone.Summary {
+					t.Fatalf("unexpected output for %s: %s", page.RelativePath, got.BodyHTML)
+				}
+			}
+		})
 	}
 }

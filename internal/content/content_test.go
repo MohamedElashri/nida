@@ -112,11 +112,11 @@ func TestDeriveSlugNonASCII(t *testing.T) {
 	}
 }
 
-func TestEstimateReadingTime(t *testing.T) {
-	if got := EstimateReadingTime(""); got != 0 {
+func TestReadingTime(t *testing.T) {
+	if got := ReadingTime(CountWords("")); got != 0 {
 		t.Fatalf("expected empty content reading time 0, got %d", got)
 	}
-	if got := EstimateReadingTime(strings.Repeat("word ", 201)); got != 2 {
+	if got := ReadingTime(CountWords(strings.Repeat("word ", 201))); got != 2 {
 		t.Fatalf("expected 201 words to round up to 2 minutes, got %d", got)
 	}
 }
@@ -414,5 +414,12 @@ func TestRootContentSkipsProjectDirectoriesAndStaleJournals(t *testing.T) {
 	}
 	if len(pages) != 2 || pages[0].RelativePath != "archive/keep.md" || pages[1].RelativePath != "notes.md" {
 		t.Fatalf("unexpected root content pages: %+v", pages)
+	}
+}
+
+func TestCountWords(t *testing.T) {
+	const input = "مرحبا بالعالم! Nida42 ① 3.14 café—Go"
+	if got := CountWords(input); got != 8 {
+		t.Fatalf("CountWords(%q) = %d, want 8", input, got)
 	}
 }

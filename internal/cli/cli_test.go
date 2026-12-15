@@ -904,6 +904,58 @@ func TestRebuildUpdatesSectionAndLinksAfterRouteChange(t *testing.T) {
 	}
 }
 
+func TestRebuildRefreshesTemplateQueries(t *testing.T) {
+	dir := t.TempDir()
+	stderr := &bytes.Buffer{}
+	if code := run(&bytes.Buffer{}, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	write := func(name, source string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("templates/post.html", `{{ define "post" }}
+		{{ range .Index.Related .Page 3 }}related:{{ .Title }}{{ end }}
+		{{ with .Index.Series .Page }}{{ range .Pages }}series:{{ .Title }}{{ end }}{{ end }}
+		{{ with .Index.GetPage "posts/query-target.md" }}lookup:{{ .Title }}{{ end }}
+	{{ end }}`)
+	const query = "content/posts/query.md"
+	const target = "content/posts/query-target.md"
+	write(query, "+++\ntitle = \"Query\"\ntags = [\"query-topic\"]\nseries = \"query series\"\n+++\n")
+	write(target, "+++\ntitle = \"Before\"\ntags = [\"query-topic\"]\nseries = \"query series\"\n+++\n")
+
+	opts := commandOptions{siteRoot: dir, markdownCache: &markdown.PageCache{}}
+	previous, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "public", "posts", "query", "index.html")
+	read := func() string {
+		t.Helper()
+		data, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := read()
+	for _, want := range []string{"related:Before", "series:Before", "lookup:Before"} {
+		if !strings.Contains(before, want) {
+			t.Fatalf("initial page is missing %q: %s", want, before)
+		}
+	}
+	write(target, "+++\ntitle = \"After\"\ntags = [\"other-topic\"]\n+++\n")
+	if _, err := rebuildSite(opts, previous); err != nil {
+		t.Fatal(err)
+	}
+	after := read()
+	if strings.Contains(after, "related:") || strings.Contains(after, "series:Before") || !strings.Contains(after, "lookup:After") {
+		t.Fatalf("rebuilt page contains stale lookup results: %s", after)
+	}
+}
+
 func TestRebuildPublishesFreshAssetTree(t *testing.T) {
 	dir := t.TempDir()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
@@ -939,6 +991,72 @@ func TestRebuildPublishesFreshAssetTree(t *testing.T) {
 			t.Errorf("obsolete output %q survives: %v", file, err)
 		}
 	}
+}
+
+func TestFingerprintRewritesRenderedAndStaticHTMLOnRebuild(t *testing.T) {
+	dir := t.TempDir()
+	stderr := &bytes.Buffer{}
+	if code := run(&bytes.Buffer{}, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	configPath := filepath.Join(dir, "config.toml")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("config.toml", string(raw)+"\n[pipeline]\nfingerprint = true\n")
+	const staticHTML = `<link href="../site.css?rev=1#theme">`
+	write("static/extra/help.HTM", staticHTML)
+	write("static/extra/example.txt", staticHTML)
+
+	opts := commandOptions{siteRoot: dir, baseURL: "https://example.com/blog/", markdownCache: &markdown.PageCache{}}
+	previous, err := buildSite(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := func() string {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(dir, "public", "site.*.css"))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one fingerprinted stylesheet: %v, %v", files, err)
+		}
+		return filepath.Base(files[0])
+	}
+	assertOutput := func(name, want string) {
+		t.Helper()
+		got, err := os.ReadFile(filepath.Join(dir, "public", name))
+		if err != nil || !bytes.Contains(got, []byte(want)) {
+			t.Fatalf("%s is missing %q: %v", name, want, err)
+		}
+	}
+
+	first := fingerprint()
+	assertOutput("index.html", `href="/blog/`+first+`"`)
+	assertOutput("extra/help.HTM", `href="../`+first+`?rev=1#theme"`)
+	assertOutput("extra/example.txt", staticHTML)
+
+	write("static/site.css", "body { color: red }")
+	if _, err := rebuildSite(opts, previous); err != nil {
+		t.Fatal(err)
+	}
+	second := fingerprint()
+	if second == first {
+		t.Fatal("expected updated stylesheet fingerprint")
+	}
+	assertOutput("index.html", `href="/blog/`+second+`"`)
+	assertOutput("extra/help.HTM", `href="../`+second+`?rev=1#theme"`)
+	assertOutput("extra/example.txt", staticHTML)
 }
 
 func TestBuildPreservesBundleHTMLWithLocalAssets(t *testing.T) {

@@ -20,13 +20,13 @@ import (
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
-func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite func(pipeline.Manifest) error, opts pipeline.EmitOptions) error {
+func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage string, opts pipeline.EmitOptions) error {
 	if opts.Context != nil {
 		if err := opts.Context.Err(); err != nil {
 			return err
 		}
 	}
-	if err := plan.Pages(opts.Context, result.pages); err != nil {
+	if err := plan.AddPages(opts.Context, result.pages); err != nil {
 		return err
 	}
 	if images := result.cfg.Pipeline.Images; images.Enabled && images.ReferencedOnly {
@@ -41,8 +41,12 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, rewrite fu
 	if err != nil && !deferred {
 		return err
 	}
-	if rewrite != nil {
-		if err := rewrite(manifest); err != nil {
+	if stage != "" {
+		rewrite := pipeline.HTMLRewriter(result.cfg.BaseURL, manifest)
+		if err := pipeline.RewriteStagedHTML(siteRoot, stage, rewrite); err != nil {
+			return err
+		}
+		if err := plan.WritePages(opts.Context, rewrite); err != nil {
 			return err
 		}
 	}
@@ -131,11 +135,7 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts
 		if err != nil {
 			return err
 		}
-		err = emitSite(siteRoot, result, plan, func(manifest pipeline.Manifest) error {
-			stagedConfig := cfg
-			stagedConfig.OutputDir = stage
-			return pipeline.RewriteOutputFiles(siteRoot, stagedConfig, manifest)
-		}, opts)
+		err = emitSite(siteRoot, result, plan, stage, opts)
 		if err != nil {
 			return err
 		}

@@ -8,31 +8,39 @@ import (
 	"github.com/MohamedElashri/nida/internal/htmlrefs"
 	"github.com/MohamedElashri/nida/internal/route"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // rewriteHTML changes asset attributes on real HTML tags. Unchanged tokens
 // retain their original bytes, including text containing HTML examples.
-func rewriteHTML(source string, manifest Manifest, baseURL, document string) string {
-	if len(manifest) == 0 {
-		return source
-	}
-	site, err := url.Parse(baseURL)
-	if err != nil {
-		return source
-	}
+func rewriteHTML(source string, manifest Manifest, site *url.URL, document string) string {
 	location := &url.URL{Scheme: site.Scheme, Host: site.Host, Path: path.Join("/", site.Path, document)}
 	base := htmlrefs.DocumentBase(source, location)
 	tokens := html.NewTokenizer(strings.NewReader(source))
 	var out strings.Builder
+	var attrs []html.Attribute
 	offset, copied := 0, 0
 	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
 		end := offset + len(tokens.Raw())
 		if kind == html.StartTagToken || kind == html.SelfClosingTagToken {
-			tag := tokens.Token()
-			if rewriteAssetAttributes(&tag, manifest, site, base) {
-				out.WriteString(source[copied:offset])
-				out.WriteString(tag.String())
-				copied = end
+			name, more := tokens.TagName()
+			switch name := atom.Lookup(name); name {
+			case atom.Link, atom.Script, atom.Img, atom.Source:
+				attrs = attrs[:0]
+				for more {
+					var key, value []byte
+					key, value, more = tokens.TagAttr()
+					attrs = append(attrs, html.Attribute{Key: atom.String(key), Val: string(value)})
+				}
+				tag := html.Token{Type: kind, Data: name.String(), Attr: attrs}
+				if rewriteAssetAttributes(&tag, manifest, site, base) {
+					if copied == 0 {
+						out.Grow(len(source))
+					}
+					out.WriteString(source[copied:offset])
+					out.WriteString(tag.String())
+					copied = end
+				}
 			}
 		}
 		offset = end

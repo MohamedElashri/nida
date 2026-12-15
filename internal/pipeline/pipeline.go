@@ -41,49 +41,9 @@ func (opts EmitOptions) ctx() context.Context {
 	return context.Background()
 }
 
-func Process(siteRoot string, cfg config.SiteConfig) (Manifest, error) {
-	if !cfg.Pipeline.Active() {
-		return nil, nil
-	}
-	outputRoot, err := safepath.Join(siteRoot, cfg.OutputDir)
-	if err != nil {
-		return nil, err
-	}
-	return emitStatic(siteRoot, cfg, directoryEmitter(siteRoot, outputRoot), false, EmitOptions{})
-}
-
-func directoryEmitter(siteRoot, outputRoot string) EmitFile {
-	return func(rel, _ string, body io.Reader) error {
-		dst, err := safepath.Join(outputRoot, rel)
-		if err != nil {
-			return err
-		}
-		if err := safepath.EnsureNoSymlinkPath(siteRoot, dst); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		file, err := os.Create(dst)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(file, body)
-		closeErr := file.Close()
-		if err != nil {
-			return err
-		}
-		return closeErr
-	}
-}
-
 // EmitStatic resolves site and theme overrides and emits every output path
 // without writing it directly. The same producer is used for builds and check.
 func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, opts EmitOptions) (Manifest, error) {
-	return emitStatic(siteRoot, cfg, emit, true, opts)
-}
-
-func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals bool, opts EmitOptions) (Manifest, error) {
 	ctx := opts.ctx()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -158,7 +118,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 				return nil
 			}
 			seen[rel] = true
-			return emitStaticFile(siteRoot, file, rel, cfg, manifest, &pending, emit, originals, images)
+			return emitStaticFile(siteRoot, file, rel, cfg, manifest, &pending, emit, images)
 		})
 		if err != nil {
 			return nil, err
@@ -182,7 +142,7 @@ func emitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, originals
 	return manifest, deferred
 }
 
-func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, originals bool, images *ImageBatch) error {
+func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Manifest, pending *[]pendingStylesheet, emit EmitFile, images *ImageBatch) error {
 	input, err := safepath.OpenFile(root, file)
 	if err != nil {
 		return err
@@ -205,10 +165,8 @@ func emitStaticFile(root, file, rel string, cfg config.SiteConfig, manifest Mani
 	}
 	data := minifyAsset(rel, original, cfg.Pipeline)
 	if fingerprint {
-		if originals {
-			if err := emit(rel, file, bytes.NewReader(original)); err != nil {
-				return err
-			}
+		if err := emit(rel, file, bytes.NewReader(original)); err != nil {
+			return err
 		}
 		if ext == ".css" {
 			*pending = append(*pending, pendingStylesheet{rel: rel, source: file, data: data})

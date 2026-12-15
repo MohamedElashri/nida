@@ -40,7 +40,7 @@ tags = ["docs"]
 
 `weight` provides a manual ordering value.
 
-`slug` overrides the route slug derived from the file name.
+`slug` overrides the route slug derived from the file name or bundle directory.
 
 `path` sets the page's URL exactly, overriding `slug` and the section's [permalinks](@/guide/configuration.md#permalinks). It is the same field as in Zola. `path = "about/team"` publishes the page at `/about/team/`. A path that ends in a page or feed extension (`.html`, `.htm`, `.php`, `.xml`, `.json`, `.txt`, and similar) names that file: `path = "/2024/05/01/launch.html"` writes `launch.html` instead of a directory with an `index.html`, which keeps URLs from generators that end them in `.html`. Percent escapes in explicit paths and aliases are decoded once. Use `%25` for a literal percent sign. The escaped URL is available in templates through `.Page.URL`.
 
@@ -50,7 +50,7 @@ tags = ["docs"]
 
 `extra` stores custom metadata, including taxonomy values. A few `extra` keys have built-in meaning:
 
-- `image`: the social preview image used by the [`nida-seo` partial](@/guide/templates.md#seo-metadata). Relative paths resolve against the page URL, so a bundle can use `image = "cover.png"`.
+- `image`: the social preview image used by the [`nida-seo` partial](@/guide/templates.md#seo-metadata). A page bundle served at a directory URL can use `image = "cover.png"` for its adjacent image.
 - `series`: groups posts into a [series](@/guide/templates.md#related-posts-and-series).
 - `authors`: names, or tables with `name`, `email`, and `uri`, for [feed](@/reference/config.md#feed) entries.
 
@@ -80,10 +80,10 @@ paginate_by = 20
 | `title`, `description`, `extra` | As for pages. |
 | `template` | Template for the section page itself. |
 | `page_template` | Default template for pages in this section. |
-| `sort_by` | Page order: `date` (newest first, the default), `title`, `weight` (lowest first), or `none` (file order). |
+| `sort_by` | Page order: `date` (newest first, the default), `title`, `weight` (lowest first), or `none` (the site index's date-descending, then slug order). |
 | `paginate_by` | Pages per list page. `0` uses `[sections] paginate_by`, then the top-level `paginate`. |
 | `paginate_path` | Path segment for later pages, such as `/posts/page/2/`. Defaults to `[sections] paginate_path`. |
-| `generate_feeds` | Write a feed for the section and its nested sections at `<section>/feed.xml`. See [Feed](@/reference/config.md#feed). |
+| `generate_feeds` | Write feeds for the section and its nested sections under that section's URL. The default Atom filename is `feed.xml`. See [Feed](@/reference/config.md#feed). |
 | `transparent` | Accepted for Zola compatibility. It lists the section in `.Index.Sections` alongside the root, but pages are not moved into the parent section as Zola does. |
 | `weight` | Order among sibling sections, lowest first, then by title. |
 
@@ -91,7 +91,7 @@ paginate_by = 20
 
 ## Page bundles
 
-A directory with `index.md` is treated as a page bundle.
+A content subdirectory with `index.md` is treated as a page bundle. The homepage section uses `content/_index.md`.
 
 ```text
 content/posts/my-post/
@@ -99,7 +99,7 @@ content/posts/my-post/
   screenshot.png
 ```
 
-Non-Markdown files in the bundle are copied with the page so related assets can live beside the content.
+Non-Markdown files alongside `index.md` are copied next to the rendered page. Keep bundle resources in that directory.
 
 ## Aliases
 

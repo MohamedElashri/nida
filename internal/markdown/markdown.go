@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/MohamedElashri/nida/internal/config"
@@ -40,20 +41,54 @@ func Render(source string, cfg config.SiteConfig, pathLookup PathLookup) (string
 
 // RenderDocument renders Markdown and also returns its table of contents.
 func RenderDocument(source string, cfg config.SiteConfig, env Env) (Result, error) {
-	processed, err := processShortcodes(source, cfg, env)
+	return (&documentRenderer{cfg: cfg}).renderDocument(source, env)
+}
+
+type documentRenderer struct {
+	cfg   config.SiteConfig
+	plain *sync.Pool
+}
+
+func newDocumentRenderer(cfg config.SiteConfig, env Env) *documentRenderer {
+	return &documentRenderer{
+		cfg: cfg,
+		plain: &sync.Pool{New: func() any {
+			return newEngine(cfg, env, nil)
+		}},
+	}
+}
+
+func (r *documentRenderer) renderDocument(source string, env Env) (Result, error) {
+	processed, err := processShortcodes(source, r.cfg, env)
 	if err != nil {
 		return Result{}, err
 	}
-	return renderMarkdownCore(processed, cfg, env)
+	if r.plain == nil || len(processed.Replacements) > 0 {
+		return newEngine(r.cfg, env, processed.Replacements).render(processed, env)
+	}
+
+	// Each in-flight document gets its own engine. Shortcode replacements
+	// are embedded in their parsers and renderers, so only plain engines
+	// are reused.
+	engine := r.plain.Get().(*documentEngine)
+	defer r.plain.Put(engine)
+	return engine.render(processed, env)
 }
 
-func newEngine(cfg config.SiteConfig, env Env, replacements map[int]shortcodeReplacement) goldmark.Markdown {
+type documentEngine struct {
+	goldmark.Markdown
+	images *imageRenderer
+}
+
+func newEngine(cfg config.SiteConfig, env Env, replacements map[int]shortcodeReplacement) *documentEngine {
 	pathLookup := env.Lookup
+	basePath := config.BasePath(cfg.BaseURL)
+	images := &imageRenderer{pathLookup: pathLookup, basePath: basePath}
 	options := []renderer.Option{
 		renderer.WithNodeRenderers(
 			util.Prioritized(&fencedCodeRenderer{theme: cfg.SyntaxTheme, diagramWidth: cfg.Markdown.DiagramWidth}, 500),
-			util.Prioritized(&linkRenderer{cfg: cfg.Markdown, pathLookup: pathLookup, basePath: config.BasePath(cfg.BaseURL)}, 600),
-			util.Prioritized(&imageRenderer{pathLookup: pathLookup, basePath: config.BasePath(cfg.BaseURL), images: env.Images, page: env.Page}, 700),
+			util.Prioritized(&linkRenderer{cfg: cfg.Markdown, pathLookup: pathLookup, basePath: basePath}, 600),
+			util.Prioritized(images, 700),
 			util.Prioritized(&headingRenderer{anchors: cfg.Markdown.HeadingAnchors}, 500),
 			util.Prioritized(calloutRenderer{}, 500),
 		),
@@ -85,15 +120,21 @@ func newEngine(cfg config.SiteConfig, env Env, replacements map[int]shortcodeRep
 	)
 	options = append(options, renderer.WithNodeRenderers(util.Prioritized(mathRenderer{enabled: cfg.Markdown.Math}, 500)))
 
-	return goldmark.New(
-		goldmark.WithExtensions(extension.GFM, extension.Footnote),
-		goldmark.WithParserOptions(parserOptions...),
-		goldmark.WithRendererOptions(options...),
-	)
+	return &documentEngine{
+		Markdown: goldmark.New(
+			goldmark.WithExtensions(extension.GFM, extension.Footnote),
+			goldmark.WithParserOptions(parserOptions...),
+			goldmark.WithRendererOptions(options...),
+		),
+		images: images,
+	}
 }
 
-func renderMarkdownCore(document shortcodeResult, cfg config.SiteConfig, env Env) (Result, error) {
-	engine := newEngine(cfg, env, document.Replacements)
+func (engine *documentEngine) render(document shortcodeResult, env Env) (Result, error) {
+	engine.images.images, engine.images.page = env.Images, env.Page
+	defer func() {
+		engine.images.images, engine.images.page = nil, nil
+	}()
 	src := []byte(document.Source)
 	ctx := parser.NewContext(parser.WithIDs(newHeadingIDs(src)))
 	doc := engine.Parser().Parse(text.NewReader(src), parser.WithContext(ctx))
@@ -236,10 +277,14 @@ func externalLinkRel(cfg config.MarkdownConfig) string {
 }
 
 func RenderItem(item content.Page, cfg config.SiteConfig, env Env) (content.Page, error) {
+	return (&documentRenderer{cfg: cfg}).renderItem(item, env)
+}
+
+func (r *documentRenderer) renderItem(item content.Page, env Env) (content.Page, error) {
 	body, summarySource, hasMarker := splitSummary(item.BodyMarkdown)
 	env.Page = &item
 
-	result, err := RenderDocument(body, cfg, env)
+	result, err := r.renderDocument(body, env)
 	if err != nil {
 		return content.Page{}, fmt.Errorf("render %q markdown: %w", item.RelativePath, err)
 	}
@@ -247,7 +292,7 @@ func RenderItem(item content.Page, cfg config.SiteConfig, env Env) (content.Page
 	item.TOC = result.TOC
 
 	if hasMarker {
-		summaryResult, err := RenderDocument(summarySource, cfg, env)
+		summaryResult, err := r.renderDocument(summarySource, env)
 		if err != nil {
 			return content.Page{}, fmt.Errorf("render %q summary: %w", item.RelativePath, err)
 		}
@@ -256,26 +301,28 @@ func RenderItem(item content.Page, cfg config.SiteConfig, env Env) (content.Page
 		item.Summary = firstParagraph(result.HTML)
 	}
 
-	item.ReadingTime = content.EstimateReadingTime(body)
 	item.WordCount = content.CountWords(body)
+	item.ReadingTime = content.ReadingTime(item.WordCount)
 	return item, nil
 }
 
 // RenderPages renders pages concurrently; results keep the input order.
 func RenderPages(pages []content.Page, cfg config.SiteConfig, env Env) ([]content.Page, error) {
+	r := newDocumentRenderer(cfg, env)
 	return parallel.Map(pages, func(page content.Page) (content.Page, error) {
-		return RenderItem(page, cfg, env)
+		return r.renderItem(page, env)
 	})
 }
 
 func RenderSections(sections []content.Section, cfg config.SiteConfig, env Env) ([]content.Section, error) {
+	r := newDocumentRenderer(cfg, env)
 	rendered := make([]content.Section, len(sections))
 	for i, s := range sections {
 		if s.BodyMarkdown == "" {
 			rendered[i] = s
 			continue
 		}
-		result, err := RenderDocument(s.BodyMarkdown, cfg, env)
+		result, err := r.renderDocument(s.BodyMarkdown, env)
 		if err != nil {
 			return nil, fmt.Errorf("render section %q markdown: %w", s.RelativePath, err)
 		}
