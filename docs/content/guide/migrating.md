@@ -5,13 +5,13 @@ weight = 45
 template = "page"
 +++
 
-`nida migrate` converts a site built with another generator into a new Nida site. It handles the config, content, front matter, shortcodes, static files, and data, and keeps every page at its old URL. It also writes a report of everything it changed and everything it could not convert.
+`nida migrate` converts a site built with another generator into a new Nida site. It converts config, content, front matter, shortcodes, static files, and data. It keeps old page URLs where possible and writes a report of changes, conflicts, and remaining work.
 
 ```bash
 nida migrate ./old-site ./new-site
 ```
 
-It supports Hugo, Jekyll, Zola, Eleventy, and Pelican. Generators differ in features, so most migrations leave some work by hand, usually templates and custom shortcodes. The report lists that work by file and line. Nothing is silently dropped.
+It supports Hugo, Jekyll, Zola, Eleventy, and Pelican. Generators differ in features, so most migrations leave some work by hand, usually templates and custom shortcodes. The report lists changes and remaining work with source paths and line numbers when available.
 
 ## Migrate a site
 
@@ -37,7 +37,7 @@ Report: new-site/MIGRATION.md
 Next: nida serve new-site
 ```
 
-The old site is only read, never changed. The new directory must not exist or must be empty. To migrate again after changing the old site, delete the new directory first.
+Nida reads the old site and publishes to a separate destination. For a real migration, choose a new path or an empty directory. To compare migrations after edits to the source site, use a fresh destination.
 
 Migration uses the same output plan as `nida check`. When SCSS compilation is needed, migration defers it by default and reports the check as incomplete. On a trusted site, set `--compile-sass` or run `nida check --compile-sass` separately with Sass installed.
 
@@ -52,7 +52,7 @@ The report groups its notes by how much attention they need, most urgent first:
 | Needs review | Converted, but the result may differ from the old site, such as a template name the starter templates lack. |
 | Changed automatically | What the migrator rewrote, listed so the changes are not a surprise. |
 
-Each note names its file and line in the old site.
+Notes include the source file and line when the migrator has that information.
 
 ### Preview and check
 
@@ -60,6 +60,8 @@ Each note names its file and line in the old site.
 nida serve ./new-site
 nida check ./new-site --external
 ```
+
+Add `--compile-sass` to both commands for a trusted site with enabled SCSS entry points.
 
 Shortcodes that still need a template render as a dashed **Migration TODO** box, so they are easy to spot in the preview.
 
@@ -81,13 +83,13 @@ diff <(grep -o '<loc>[^<]*' old-site/_site/sitemap.xml | sort) \
 | --- | --- |
 | Config | Mapped onto `config.toml`: title, base URL, language, taxonomies, permalinks, feeds, pagination, Markdown options. Custom values go into `[extra]`. Keys with no Nida equivalent are reported. |
 | Content | Copied into `content/`. Non-`.md` Markdown extensions such as `.markdown` are renamed to `.md`. Sections get an `_index.md`, and page bundles stay bundles. |
-| Front matter | Edited in place. A custom `path` field moves to `extra.path`, since `path` sets the URL in Nida. YAML stays YAML and TOML stays TOML, with comments and key order kept. Keys are renamed to Nida's (`lastmod` becomes `updated`, `layout` becomes `template`, `redirect_from` becomes `aliases`). Dates are rewritten into a form Nida reads, and files that had no front matter get some. |
+| Front matter | Rewritten in the converted copy. A custom `path` field moves to `extra.path`, since `path` sets the URL in Nida. YAML stays YAML and TOML stays TOML, with comments and key order kept. Keys are renamed to Nida's (`lastmod` becomes `updated`, `layout` becomes `template`, `redirect_from` becomes `aliases`). Dates are rewritten into a form Nida reads, and files that had no front matter get some. |
 | Shortcodes and template tags in content | Converted to Nida's `{{< name >}}` syntax. Code blocks and inline code are left alone. Shortcodes Nida has no template for render a visible placeholder until you write one. |
-| URLs | Kept. See [Keeping URLs](#keeping-urls). |
+| URLs | Old page URLs are preserved where possible. See [Keeping URLs](#keeping-urls). |
 | Static files | Copied into `static/` at the paths they were served from. |
-| Data and translations | Copied into `data/` and `i18n/` when Nida reads the format: TOML, YAML, and JSON. |
+| Data and translations | Nida data files use TOML, YAML, or JSON. Hugo translations are converted to the TOML files Nida reads from `i18n/`. |
 | Templates | Nida's starter templates, or translated templates for Hugo. See [Templates](#templates). Old layouts are kept in `_migration/original/`. |
-| Raw HTML in content | If any page uses it, `markdown.unsafe_html` is turned on so pages render as before, and the report says so. |
+| Raw HTML in content | The migrator enables `markdown.unsafe_html` when it detects raw HTML, unless the converted config explicitly disables it. The report records that choice. |
 
 Files that have no Nida equivalent, such as Liquid layouts, Tera templates, Jinja themes, reStructuredText originals, and Hugo layouts, are copied to `_migration/original/` with their old paths. Delete the directory once you are done with it; Nida never reads it.
 

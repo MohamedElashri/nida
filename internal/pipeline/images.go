@@ -8,7 +8,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -130,23 +129,6 @@ func (e ImageEncoder) scratchBytes(sourceWidth, sourceHeight, width int) int64 {
 	}
 	height := max(1, int64(sourceHeight)*int64(width)/int64(sourceWidth))
 	return 4 * int64(width) * height
-}
-
-// ResizeVariants writes name.<width>w.ext variants of a bundle image into
-// dstDir for each configured width smaller than the original.
-func ResizeVariants(srcPath, dstDir string, cfg config.SiteConfig) error {
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return err
-	}
-	return EmitBundleVariants(filepath.Dir(srcPath), srcPath, filepath.Base(srcPath), cfg, directoryEmitter(dstDir, dstDir), EmitOptions{})
-}
-
-func EmitBundleVariants(root, src, rel string, cfg config.SiteConfig, emit EmitFile, opts EmitOptions) error {
-	batch := NewImageBatch(cfg, opts)
-	if err := batch.AddBundle(root, src, rel, emit); err != nil {
-		return err
-	}
-	return batch.Flush()
 }
 
 type imageVariant struct {

@@ -11,7 +11,7 @@ Nida writes a static site to the configured `output_dir`, which defaults to `pub
 nida build --site ./my-site
 ```
 
-The generated files can be hosted by any static file host. Before publishing, run a check in CI so broken links and template errors never reach production:
+Any static file host can serve the generated files. Run the check in CI to catch template errors, broken `@/` links, and missing local images before publishing.
 
 ```bash
 nida check --site ./my-site
@@ -80,7 +80,7 @@ Nida builds docs/public
 GitHub Pages deploys docs/public as an artifact
 ```
 
-A minimal workflow looks like this:
+This workflow builds Nida's documentation from a checkout of the Nida repository.
 
 ```yaml
 name: pages
@@ -104,17 +104,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           # Full history, so updated_from_git can date every page.
           fetch-depth: 0
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6.0.0
 
       - name: Generate release notes page
         run: go run ./scripts/generate_release_notes.go
@@ -125,7 +125,7 @@ jobs:
       - name: Build documentation site
         run: go run ./cmd/nida build --site ./docs
 
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: docs/public
 
@@ -137,13 +137,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5.0.1
 ```
 
-Adjust the build command and artifact path for your site layout. If the site root is the repository root, the build command might be `nida build --site .` and the artifact path might be `public`.
+For a separate site repository, install Nida in the build job and use the `nida` command directly. The release-notes generator is specific to this documentation site. If your site is at the repository root, use `nida build --site .` and upload `public` or your configured `output_dir`.
 
 > [!NOTE]
-> `actions/checkout` fetches a single commit by default. With `updated_from_git = true`, that makes every page look last updated by the latest commit. Set `fetch-depth: 0` as shown above.
+> `actions/checkout` fetches a single commit by default. With `updated_from_git = true`, a shallow checkout can give pages the same apparent update date. Set `fetch-depth: 0` as shown above.
 
 ## Other hosts
 
@@ -158,7 +158,7 @@ Any host that serves files from a directory works. Point it at the output direct
 
 Hosts without Nida preinstalled can download a release in the build step with the [install script](@/guide/getting-started.md#install), for example `curl -fsSL https://melashri.net/nida/install.sh | sh && ~/.local/bin/nida build --site .`.
 
-All of these serve `404.html` for missing pages, either automatically or with a one-line setting.
+Configure your host to serve the generated `404.html` for missing routes.
 
 ## Preview deployments
 
@@ -176,10 +176,10 @@ nida build --site . --base-url https://example.com/preview/ --output public-prev
 
 ## Local preview
 
-Use the same config locally:
+To preview Nida's docs from this repository, generate the release notes and serve the site together. For your own site, use `nida serve --site ./my-site`.
 
 ```bash
-nida serve --site ./docs
+make docs-serve
 ```
 
 If `base_url` contains a path like `/nida/`, Nida serves that path locally too. For the Nida docs site, preview the GitHub Pages shape at:

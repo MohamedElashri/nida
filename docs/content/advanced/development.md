@@ -133,8 +133,8 @@ Site files override theme files, and a child theme overrides its parent, for tem
 
 ## CI
 
-`.github/workflows/ci.yml` runs on branch pushes and pull requests. It checks formatting with `gofmt`, runs `go vet ./...`, checks that the bundled JavaScript and goja match their pins, runs `go test ./...`, builds both example sites, and runs `nida check` on the documentation site.
+`.github/workflows/ci.yml` runs on branch pushes and pull requests. It checks formatting with `gofmt`, runs `go vet ./...`, checks that the bundled JavaScript and goja match their pins, runs `go test ./...`, builds both example sites, and runs `nida check` on the documentation site. A separate macOS job runs the watcher tests with the race detector.
 
-`.github/workflows/goja.yml` runs weekly and opens or updates an issue when upstream goja has new commits, saying whether `goja.patch` still applies.
+`.github/workflows/goja.yml` runs weekly and opens or updates an issue when upstream goja has new commits, reporting whether the patch applies and the rendering tests pass.
 
-`.github/workflows/pages.yml` checks out full history (for git-based "last updated" dates), regenerates the release notes page from `CHANGELOG.md`, checks and builds the documentation site from `docs/`, and deploys it to GitHub Pages when documentation or changelog files change on `main`.
+`.github/workflows/pages.yml` checks out full history (for git-based "last updated" dates), regenerates the release notes page from `CHANGELOG.md`, checks and builds the documentation site from `docs/`, and deploys it to GitHub Pages when docs, the changelog, its generator, or the Pages workflow changes on `main`. It can also run on manual dispatch.

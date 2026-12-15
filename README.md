@@ -51,7 +51,7 @@ The full documentation lives at [melashri.net/nida](https://melashri.net/nida/).
 | [Themes](https://melashri.net/nida/guide/themes/) | Using and writing themes |
 | [CLI Reference](https://melashri.net/nida/reference/cli/) | Every command and flag |
 | [Config Reference](https://melashri.net/nida/reference/config/) | Every `config.toml` option |
-| [Migrating](https://melashri.net/nida/guide/migrating/) | Moving a site from Zola, Hugo, or Jekyll |
+| [Migrating](https://melashri.net/nida/guide/migrating/) | Moving a site from Hugo, Jekyll, Zola, Eleventy, or Pelican |
 
 Release history is in the [Changelog](./CHANGELOG.md).
 
@@ -63,11 +63,15 @@ Release history is in the [Changelog](./CHANGELOG.md).
 | [`example-site-ar`](./example-site-ar) | Arabic blog with right-to-left layout |
 | [`docs`](./docs) | The Nida documentation site, with its own theme |
 
-Preview any of them with `nida serve ./example-site`.
+Preview the English example with `nida serve ./example-site` or the Arabic example
+with `nida serve ./example-site-ar`. Use `make docs-serve` to generate the release
+notes and preview the documentation site.
 
 ## Build from source
 
-Install Meson 1.3+, Ninja, and the Go version in `go.mod`.
+For the Meson build, install Meson 1.3+, Ninja, Python 3, and a Go toolchain that
+meets the version in `go.mod`. The [development workflow](./docs/content/advanced/development.md)
+also covers building with Go or Make.
 
 ```sh
 meson setup build-meson
@@ -75,7 +79,7 @@ meson compile -C build-meson
 meson test -C build-meson --print-errorlogs
 ```
 
-The stripped CLI is `build-meson/nida`. Use `-Dbuildtype=debug` to retain debug
+The stripped CLI is `build-meson/nida` (`nida.exe` on Windows). Use `-Dbuildtype=debug` to retain debug
 symbols. Go uses its standard shared build and module caches. The CLI embeds
 the Git commit and timestamp so consecutive builds of the same revision can
 reuse cached work. Set `VERSION`, `COMMIT`, `DATE`, or `BUILT_BY` to override its
@@ -86,8 +90,6 @@ build metadata.
 Tips are optional and help maintain the project.
 
 **[Leave a tip on Ko-fi](https://ko-fi.com/melashri)**
-
-## License
 
 ## License
 

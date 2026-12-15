@@ -1,119 +1,189 @@
 package site
 
 import (
+	"cmp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/MohamedElashri/nida/internal/content"
 	"github.com/MohamedElashri/nida/internal/frontmatter"
+	"github.com/MohamedElashri/nida/internal/taxonomies"
 )
+
+type relatedTerm struct {
+	taxonomy string
+	name     string
+}
+
+type relatedIndex struct {
+	order    []int
+	postings map[relatedTerm]termPostings
+	scores   sync.Pool
+}
+
+type termPostings struct {
+	ranks    []int
+	repeated bool
+}
+
+func indexRelatedPages(pages []content.Page, collections []taxonomies.Collection) *relatedIndex {
+	order := make([]int, len(pages))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return pages[b].Date.Compare(pages[a].Date)
+	})
+
+	postings := make(map[relatedTerm]termPostings)
+	for rank, i := range order {
+		for _, collection := range collections {
+			for _, term := range frontmatter.StringList(pages[i].Extra[collection.Name]) {
+				key := relatedTerm{collection.Name, strings.ToLower(term)}
+				posting := postings[key]
+				if n := len(posting.ranks); n > 0 && posting.ranks[n-1] == rank {
+					posting.repeated = true
+				}
+				posting.ranks = append(posting.ranks, rank)
+				postings[key] = posting
+			}
+		}
+	}
+	return &relatedIndex{
+		order:    order,
+		postings: postings,
+		scores:   sync.Pool{New: func() any { return make([]int, len(order)) }},
+	}
+}
+
+type relatedCandidate struct{ rank, score int }
+
+func compareRelated(a, b relatedCandidate) int {
+	if diff := cmp.Compare(b.score, a.score); diff != 0 {
+		return diff
+	}
+	return cmp.Compare(a.rank, b.rank)
+}
 
 // Related returns up to limit pages ranked by shared taxonomy terms, then
 // by date.
 func (index SiteIndex) Related(page content.Page, limit int) []content.Page {
-	own := map[string]bool{}
+	own := make(map[relatedTerm]bool)
 	for _, collection := range index.Taxonomies {
 		for _, term := range frontmatter.StringList(page.Extra[collection.Name]) {
-			own[collection.Name+"\x00"+strings.ToLower(term)] = true
+			own[relatedTerm{collection.Name, strings.ToLower(term)}] = true
 		}
 	}
 	if len(own) == 0 {
 		return nil
 	}
 
-	type scored struct {
-		page  content.Page
-		score int
+	var related *relatedIndex
+	if index.queries != nil {
+		related = index.queries.related()
+	} else {
+		related = indexRelatedPages(index.AllPages, index.Taxonomies)
 	}
-	var candidates []scored
-	for _, other := range index.AllPages {
-		if other.RelativePath == page.RelativePath {
+	lists := make([][]int, 0, len(own))
+	hits := 0
+	hasCommonTerm := false
+	for term := range own {
+		posting := related.postings[term]
+		// A term present once on every page adds the same score to all
+		// candidates. Count its matches without scanning the whole list.
+		if len(posting.ranks) == len(related.order) && !posting.repeated {
+			hasCommonTerm = true
 			continue
 		}
-		score := 0
-		for _, collection := range index.Taxonomies {
-			for _, term := range frontmatter.StringList(other.Extra[collection.Name]) {
-				if own[collection.Name+"\x00"+strings.ToLower(term)] {
-					score++
-				}
-			}
+		if len(posting.ranks) > 0 {
+			lists = append(lists, posting.ranks)
+			hits += len(posting.ranks)
 		}
-		if score > 0 {
-			candidates = append(candidates, scored{other, score})
-		}
+	}
+	// A rank-indexed score buffer pays off when the posting lists are
+	// large enough to approach the cost of scanning all page ranks.
+	if limit > 0 && limit < len(related.order) && hits >= len(related.order)/4 {
+		return related.topMatches(index.AllPages, lists, page.RelativePath, limit, hasCommonTerm)
 	}
 
-	slices.SortStableFunc(candidates, func(a, b scored) int {
-		if a.score != b.score {
-			return b.score - a.score
+	scores := make(map[int]int)
+	for _, ranks := range lists {
+		for _, rank := range ranks {
+			scores[rank]++
 		}
-		return b.page.Date.Compare(a.page.Date)
-	})
-	if limit > 0 && len(candidates) > limit {
-		candidates = candidates[:limit]
 	}
-	out := make([]content.Page, len(candidates))
-	for i, c := range candidates {
-		out[i] = c.page
+	candidates := make([]relatedCandidate, 0, len(scores))
+	for rank, score := range scores {
+		if index.AllPages[related.order[rank]].RelativePath != page.RelativePath {
+			candidates = append(candidates, relatedCandidate{rank, score})
+		}
+	}
+	slices.SortFunc(candidates, compareRelated)
+
+	count := len(candidates)
+	if hasCommonTerm {
+		count = len(related.order)
+	}
+	if limit > 0 {
+		count = min(count, limit)
+	}
+	out := make([]content.Page, 0, count)
+	for _, candidate := range candidates[:min(len(candidates), count)] {
+		out = append(out, index.AllPages[related.order[candidate.rank]])
+	}
+	if hasCommonTerm {
+		for rank, i := range related.order {
+			if len(out) == count {
+				break
+			}
+			if scores[rank] == 0 && index.AllPages[i].RelativePath != page.RelativePath {
+				out = append(out, index.AllPages[i])
+			}
+		}
 	}
 	return out
 }
 
-// Series describes a page's place in a series of posts that share the same
-// series front matter value.
-type Series struct {
-	Name     string
-	Pages    []content.Page
-	Position int // 1-based position of the current page
-	Prev     *content.Page
-	Next     *content.Page
-}
-
-// Series returns the series the page belongs to, ordered by weight and then
-// date (oldest first), or nil if the page has no series value.
-func (index SiteIndex) Series(page content.Page) *Series {
-	name := seriesName(page)
-	if name == "" {
-		return nil
-	}
-	var pages []content.Page
-	for _, other := range index.AllPages {
-		if strings.EqualFold(seriesName(other), name) {
-			pages = append(pages, other)
+// For broad matches and a bounded result, score by rank and retain only the
+// best candidates. Trimming in batches keeps temporary storage proportional
+// to the requested result size, even for a tag shared by thousands of pages.
+func (index *relatedIndex) topMatches(pages []content.Page, lists [][]int, exclude string, limit int, hasCommonTerm bool) []content.Page {
+	scores := index.scores.Get().([]int)
+	defer func() {
+		clear(scores)
+		index.scores.Put(scores)
+	}()
+	for _, ranks := range lists {
+		for _, rank := range ranks {
+			scores[rank]++
 		}
 	}
-	slices.SortStableFunc(pages, func(a, b content.Page) int {
-		if a.Weight != b.Weight {
-			return a.Weight - b.Weight
-		}
-		if c := a.Date.Compare(b.Date); c != 0 {
-			return c
-		}
-		return strings.Compare(a.RelativePath, b.RelativePath)
-	})
 
-	series := &Series{Name: name, Pages: pages}
-	for i := range pages {
-		if pages[i].RelativePath != page.RelativePath {
+	cutoff := 0
+	if hasCommonTerm {
+		cutoff = -1
+	}
+	batchSize := 2 * limit
+	candidates := make([]relatedCandidate, 0, batchSize)
+	for rank, score := range scores {
+		// Earlier ranks win ties, so a later candidate must beat the cutoff.
+		if score <= cutoff || pages[index.order[rank]].RelativePath == exclude {
 			continue
 		}
-		series.Position = i + 1
-		if i > 0 {
-			series.Prev = &pages[i-1]
-		}
-		if i+1 < len(pages) {
-			series.Next = &pages[i+1]
+		candidates = append(candidates, relatedCandidate{rank, score})
+		if len(candidates) == batchSize {
+			slices.SortFunc(candidates, compareRelated)
+			candidates = candidates[:limit]
+			cutoff = candidates[limit-1].score
 		}
 	}
-	return series
-}
 
-// seriesName reads `series`, which may be a string or a single-item list so
-// it also works when series is configured as a taxonomy.
-func seriesName(page content.Page) string {
-	values := frontmatter.StringList(page.Extra["series"])
-	if len(values) == 0 {
-		return ""
+	slices.SortFunc(candidates, compareRelated)
+	candidates = candidates[:min(limit, len(candidates))]
+	out := make([]content.Page, len(candidates))
+	for i, candidate := range candidates {
+		out[i] = pages[index.order[candidate.rank]]
 	}
-	return strings.TrimSpace(values[0])
+	return out
 }

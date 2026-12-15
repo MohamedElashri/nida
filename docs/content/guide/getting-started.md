@@ -11,13 +11,13 @@ Nida keeps the publishing loop small: write Markdown, preview it with live reloa
 
 {{< tabs >}}
 {{< tab "Install script" >}}
-On Linux or macOS, install the latest release into `$HOME/.local/bin`:
+On Linux or macOS, the script installs the latest release into `$XDG_BIN_HOME` when set, or `$HOME/.local/bin` by default.
 
 ```bash
 curl -fsSL https://melashri.net/nida/install.sh | sh
 ```
 
-The script detects your OS and CPU, downloads the matching archive from [GitHub Releases](https://github.com/MohamedElashri/nida/releases), and verifies its checksum. Set `NIDA_INSTALL_DIR` to pick another directory, `NIDA_INSTALL_SYSTEM=1` for a system-wide install, or `NIDA_VERSION=vX.Y.Z` for a specific release:
+The script detects your OS and CPU and downloads the matching archive from [GitHub Releases](https://github.com/MohamedElashri/nida/releases). It verifies the checksum when `sha256sum` or `shasum` is available. Set `NIDA_INSTALL_DIR` to choose another directory, `NIDA_INSTALL_SYSTEM=1` to use `/usr/local/bin` by default, or `NIDA_VERSION=vX.Y.Z` for a specific release.
 
 ```bash
 curl -fsSL https://melashri.net/nida/install.sh | NIDA_INSTALL_DIR="$HOME/bin" sh
@@ -32,7 +32,7 @@ brew install nida
 ```
 {{< /tab >}}
 {{< tab "Go" >}}
-With Go installed, build and install the latest version. Nida needs a 64-bit platform, such as amd64 or arm64:
+Use a Go toolchain that meets the version in Nida's `go.mod` and a supported 64-bit platform such as amd64 or arm64.
 
 ```bash
 go install github.com/MohamedElashri/nida/cmd/nida@latest
@@ -92,7 +92,7 @@ In another terminal, create a post from an [archetype](@/reference/cli.md#new):
 nida new --site ./my-site posts/hello-world.md
 ```
 
-The new file has a title from the file name, today's date, and `draft = true`. Drafts are hidden unless you pass `--drafts`, so restart the server with `nida serve --site ./my-site --drafts` to see it, and remove the `draft` line when you are ready to publish.
+The default archetype adds a title from the file name, a publication timestamp, and `draft = true`. Restart the server with `nida serve --site ./my-site --drafts` to preview the draft. Remove the `draft` line when you are ready to publish.
 
 ### Check and build
 
@@ -101,7 +101,7 @@ nida check --site ./my-site
 nida build --site ./my-site
 ```
 
-`nida check` runs the whole build without writing files and reports broken links, missing images, template errors, and config typos. `nida build` writes the finished site to `my-site/public/`.
+`nida check` checks the build without writing output. It reports broken `@/` links, missing local images, template errors, and config typos. `nida build` writes the finished site to `my-site/public/`.
 
 {{< /steps >}}
 
@@ -115,7 +115,7 @@ my-site/
 │   ├── posts/
 │   └── pages/
 ├── templates/         Go HTML templates
-├── static/            files copied as-is: CSS, images, fonts
+├── static/            static assets such as CSS, images, and fonts
 ├── themes/            optional themes
 ├── data/              optional TOML, JSON, or YAML for templates
 ├── i18n/              optional translated UI strings

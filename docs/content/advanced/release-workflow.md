@@ -7,7 +7,7 @@ template = "page"
 
 Nida releases are tag-driven. Maintainers push a version tag, GitHub Actions runs GoReleaser, and the release workflow publishes GitHub release assets plus an updated Homebrew formula.
 
-Manual `workflow_dispatch` runs are snapshots. They build artifacts without publishing a GitHub release or updating Homebrew.
+Runs on branch refs, including manual dispatches from a branch, build snapshots. GitHub release publishing and Homebrew updates run only on tag refs.
 
 ## Version Tags
 
@@ -71,7 +71,7 @@ Also confirm:
 ## Cut A Release
 
 1. Make sure `main` contains the release commit.
-2. Update `CHANGELOG.md` with the version, date, and migration notes.
+2. Update `CHANGELOG.md` with the version, date, and migration notes. Set `version` in `docs/data/project.toml` to the same version for the docs header.
 3. Run the preflight checks.
 4. Create and push the tag.
 
@@ -96,7 +96,7 @@ nida version
 
 For tag runs, it validates the tag shape, installs GoReleaser, uses the matching `CHANGELOG.md` entry for the GitHub release notes, publishes release assets with `GITHUB_TOKEN`, checks out `MohamedElashri/homebrew-nida`, renders `packaging/homebrew/Formula/nida.rb.tpl`, and pushes the formula when it changed.
 
-For manual runs, it runs `goreleaser release --snapshot --clean` and stops before publishing or touching the tap.
+For branch runs, it runs `goreleaser release --snapshot --clean`.
 
 ## GoReleaser
 

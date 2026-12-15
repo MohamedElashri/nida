@@ -24,16 +24,15 @@ Latin Modern Math and its GUST Font License come from no npm package, so
 `scripts/vendorjs` pins them by URL and SHA-256 and downloads them only when
 the files on disk do not match.
 
-To update by hand:
+To update Temml by hand, set `TEMML_VERSION` to the release you want to pin.
 
 ```sh
-cd third_party/js && npm install --package-lock-only --save-exact temml@0.15.0 && cd ../..
+(cd third_party/js && npm install --package-lock-only --save-exact temml@"$TEMML_VERSION")
 make vendor-js
 go test ./...
 ```
 
-For a Dependabot pull request, CI automatically runs `make vendor-js`
-and pushes the updated embedded files to the branch. Read the library's
+For an eligible Dependabot pull request, CI runs the base revision's vendor script against the updated lockfile and pushes the generated files to the branch. Read the library's
 changelog: a new Pele release can change diagram layout, and a new Temml
 release can change MathML output or error messages that tests expect.
 
@@ -84,7 +83,7 @@ go test ./...
 ```
 
 This writes the new version to `goja.version`, rebuilds `goja/`, and runs
-`go mod tidy` in case goja's dependencies changed. Commit all four.
+`go mod tidy` in case goja's dependencies changed. Commit the changes to the pin, generated tree, and module files together.
 
 If the patch no longer applies, edit `goja.patch` against the new upstream
 files (it is a plain unified diff with `a/` and `b/` paths, made without the

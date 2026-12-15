@@ -13,18 +13,17 @@ Use this section as a map when you are debugging a build, adding a feature, or r
 
 The CLI is intentionally thin. `internal/cli` parses command flags and orchestrates work; the rest of the behavior lives in packages that can be tested directly.
 
-The full build flow is:
+A full build follows these steps.
 
-1. load and validate config, collecting warnings
-2. discover content, then render Markdown with shortcodes, images, and translations
-3. build routes, sections, taxonomies, and site index data
-4. load templates and data files, then render HTML pages
-5. validate and write output files
-6. process assets: SCSS, minification, images, fingerprinting
-7. write generated artifacts
-8. copy static files and page bundle resources
+1. Load and validate config, collecting warnings.
+2. Discover published content and render Markdown with shortcodes, images, and translations.
+3. Build routes, sections, taxonomies, and the site index.
+4. Load templates and data files, then render HTML pages.
+5. Claim page destinations in the output plan. Process static assets and use the manifest to rewrite matching HTML references.
+6. Stage pages, static assets, generated artifacts, and bundle resources through the same plan. Image derivatives requested by templates and shortcodes also claim their destinations in this plan.
+7. Replace the published output after the build succeeds.
 
-Markdown rendering, page rendering, and page writes run in parallel.
+Content discovery reuses an open directory for neighboring source files. Markdown rendering, page rendering, and page writes run in parallel. The write plan creates each staging directory once before writing the pages it contains.
 
 Serve mode uses the same build and publish pipeline each time the site tree changes. It keeps a bounded cache of page Markdown results within the preview session. Nida rechecks image information on a cache hit and clears the cache when content routes, translations, or Markdown settings change. Pages with shortcode syntax render on every build so their templates can read current inputs and emit assets.
 

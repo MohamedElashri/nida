@@ -1,7 +1,6 @@
 package frontmatter
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 
@@ -47,8 +46,7 @@ func Parse(input []byte) (Document, error) {
 }
 
 func Split(input []byte) (string, string, string, error) {
-	normalized := bytes.ReplaceAll(input, []byte("\r\n"), []byte("\n"))
-	text := string(normalized)
+	text := strings.ReplaceAll(string(input), "\r\n", "\n")
 	// Windows editors such as Notepad may start the file with a byte
 	// order mark.
 	text = strings.TrimPrefix(text, "\ufeff")

@@ -19,9 +19,8 @@ This roadmap is directional, not a release contract. Items move when real usage,
 | Blog features | Shipped in 0.7.0 | Related posts, series, SEO partial, scoped feeds, `nida new`. |
 | Docs features | Shipped in 0.7.0 | Generated navigation, breadcrumbs, edit links, data files, translations, `nida check`. |
 | Theme authoring guide | Shipped in 0.7.0 | [Themes](@/guide/themes.md), with a minimal theme and the `nida-docs` theme as examples. |
-| Migration guides | Shipped in 0.7.0 | [Migrating](@/guide/migrating.md) from Zola, Hugo, and Jekyll. |
+| Migration | Shipped in 0.8.0 | [`nida migrate`](@/guide/migrating.md) converts Hugo, Jekyll, Zola, Eleventy, and Pelican sites and reports unsupported settings, unconverted shortcodes, and URL changes. |
 | Starter themes | Next | A small blog theme that `nida init` can use. |
-| Migration diagnostics | Next | Warnings for unsupported front matter and shortcode patterns from other generators. |
 | Versioned documentation | Later | Docs for multiple release lines. |
 | Deploy presets | Later | Less setup for common static hosts. |
 
@@ -30,10 +29,6 @@ This roadmap is directional, not a release contract. Items move when real usage,
 ### Starter themes
 
 `nida init` writes plain templates into the site. A small, maintained blog theme would give new sites a better default while still showing the override rules from the [Themes](@/guide/themes.md) guide.
-
-### Migration diagnostics
-
-`nida check` already warns about unknown config keys. The next step is warning about content patterns from other generators that Nida does not support, such as Zola function-call shortcodes or Hugo `{{%` shortcodes, so a migration shows a clear to-do list.
 
 ## Not planned
 

@@ -2,6 +2,13 @@
 
 All notable changes to Nida are documented here.
 
+## [0.8.10] - 2026-12-15
+
+### Changed
+* Speed up builds and preview rebuilds by reusing Markdown parser setup and source directory handles, creating staging directories once, and applying asset fingerprints to rendered pages before writing them.
+* Build template lookup indexes on demand and share them across page renders. Related posts, series, navigation, and content path lookups now reuse site-wide data within each build.
+* Refresh the CLI, configuration, migration, deployment, and internals documentation, including the release badge and the top-level configuration table.
+
 ## [0.8.9] - 2026-12-09
 
 ### Changed

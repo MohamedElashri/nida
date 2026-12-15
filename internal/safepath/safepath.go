@@ -151,25 +151,25 @@ func OpenDirectory(root, path string) (*os.Root, error) {
 		return nil, err
 	}
 	defer handle.Close()
-	return openSubdirectory(handle, rel)
+	return OpenDirectoryAt(handle, rel)
 }
 
-// openSubdirectory pins each directory before descending into it. Checking
+// OpenDirectoryAt pins each directory before descending into it. Checking
 // the opened directory's identity closes the window between Lstat and open.
-func openSubdirectory(root *os.Root, rel string) (*os.Root, error) {
+func OpenDirectoryAt(root *os.Root, rel string) (*os.Root, error) {
 	if !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("unsafe directory path %q", rel)
 	}
-	current, err := root.OpenRoot(".")
-	if err != nil {
-		return nil, err
-	}
+	rel = filepath.Clean(rel)
 	if rel == "." {
-		return current, nil
+		return root.OpenRoot(".")
 	}
-	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+	current := root
+	for name := range strings.SplitSeq(rel, string(filepath.Separator)) {
 		next, err := openChildDirectory(current, name)
-		_ = current.Close()
+		if current != root {
+			_ = current.Close()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -200,21 +200,29 @@ func openChildDirectory(root *os.Root, name string) (*os.Root, error) {
 
 // OpenAt opens a regular file or directory under an already pinned root.
 func OpenAt(root *os.Root, rel string) (*os.File, error) {
+	return openAt(root, rel, true)
+}
+
+func openAt(root *os.Root, rel string, allowDir bool) (*os.File, error) {
 	if !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("unsafe file path %q", rel)
 	}
 	rel = filepath.Clean(rel)
-	parent, err := openSubdirectory(root, filepath.Dir(rel))
-	if err != nil {
-		return nil, err
+	parent := root
+	if dir := filepath.Dir(rel); dir != "." {
+		var err error
+		parent, err = OpenDirectoryAt(root, dir)
+		if err != nil {
+			return nil, err
+		}
+		defer parent.Close()
 	}
-	defer parent.Close()
 	name := filepath.Base(rel)
 	before, err := parent.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	if !before.IsDir() && !before.Mode().IsRegular() {
+	if !before.Mode().IsRegular() && !(allowDir && before.IsDir()) {
 		return nil, fmt.Errorf("refuse non-regular file %q", rel)
 	}
 	file, err := parent.Open(name)
@@ -236,16 +244,17 @@ func OpenFile(root, path string) (*os.File, error) {
 		return nil, err
 	}
 	defer handle.Close()
-	file, err := OpenAt(handle, rel)
+	return openAt(handle, rel, false)
+}
+
+// ReadFileAt reads a regular file beneath an already pinned directory.
+func ReadFileAt(root *os.Root, rel string) ([]byte, error) {
+	file, err := openAt(root, rel, false)
 	if err != nil {
 		return nil, err
 	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, fmt.Errorf("refuse non-regular file %q", path)
-	}
-	return file, nil
+	defer file.Close()
+	return io.ReadAll(file)
 }
 
 func ReadFile(root, path string) ([]byte, error) {

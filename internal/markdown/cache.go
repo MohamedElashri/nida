@@ -71,9 +71,10 @@ func (c *PageCache) RenderPages(pages []content.Page, cfg config.SiteConfig, env
 		page  content.Page
 		entry *cachedPage
 	}
+	renderer := newDocumentRenderer(cfg, env)
 	results, err := parallel.Map(pages, func(page content.Page) (result, error) {
 		if hasShortcodeSyntax(page.BodyMarkdown) {
-			rendered, err := RenderItem(page, cfg, env)
+			rendered, err := renderer.renderItem(page, env)
 			return result{page: rendered}, err
 		}
 		digest := sha256.Sum256([]byte(page.BodyMarkdown))
@@ -88,7 +89,7 @@ func (c *PageCache) RenderPages(pages []content.Page, cfg config.SiteConfig, env
 			used = make(map[string]imageDependency)
 			pageEnv.Images = trackedImages{env.Images, used}
 		}
-		rendered, err := RenderItem(page, cfg, pageEnv)
+		rendered, err := renderer.renderItem(page, pageEnv)
 		entry := &cachedPage{
 			source: digest, bundleDir: page.BundleDir, bundle: page.IsBundle,
 			body: rendered.BodyHTML, summary: rendered.Summary, toc: rendered.TOC,

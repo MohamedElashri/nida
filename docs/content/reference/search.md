@@ -108,7 +108,7 @@ Useful habits:
 
 ## Larger sites: Pagefind
 
-The built-in index downloads in full on first search. For a large blog or documentation set, [Pagefind](https://pagefind.app) is a better fit: it indexes the generated HTML after the build and loads only the index fragments a query needs. It works with any Nida site without configuration:
+The built-in index downloads in full when the browser loads its script. For a large blog or documentation set, [Pagefind](https://pagefind.app) is a better fit: it indexes the generated HTML after the build and loads only the index fragments a query needs. It works with any Nida site without configuration:
 
 ```bash
 nida build --site ./my-site

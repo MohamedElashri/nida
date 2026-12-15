@@ -12,11 +12,16 @@ var summaryMarker = regexp.MustCompile(`^\s*<!--\s*more\s*-->\s*$`)
 // splitSummary removes the first marker outside code and returns the body,
 // the Markdown before the marker, and whether one was found.
 func splitSummary(source string) (body, summary string, found bool) {
-	lines := strings.SplitAfter(source, "\n")
+	if !strings.Contains(source, "<!--") {
+		return source, "", false
+	}
 	// A fence closes with a run of the same character at least as long,
 	// so a ``` line inside a ```` block does not.
 	fenceChar, fenceLen := byte(0), 0
-	for i, line := range lines {
+	for rest := source; rest != ""; {
+		line, next, _ := strings.Cut(rest, "\n")
+		offset := len(source) - len(rest)
+		rest = next
 		trimmed := strings.TrimSpace(line)
 		n := fenceRun(trimmed)
 		if fenceChar == 0 && n >= 3 {
@@ -30,9 +35,8 @@ func splitSummary(source string) (body, summary string, found bool) {
 			continue
 		}
 		if summaryMarker.MatchString(line) {
-			before := strings.Join(lines[:i], "")
-			after := strings.Join(lines[i+1:], "")
-			return before + "\n" + after, before, true
+			before := source[:offset]
+			return before + "\n" + rest, before, true
 		}
 	}
 	return source, "", false

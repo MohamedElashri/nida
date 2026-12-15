@@ -30,3 +30,35 @@ func TestOpenFileRequiresRegularRootedSource(t *testing.T) {
 		t.Fatal("expected a directory to be rejected")
 	}
 }
+
+func TestReadFileAtRejectsSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "nested")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(nested, "page.md")
+	if err := os.WriteFile(file, []byte("page"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, filepath.Join(dir, "linked.md")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := os.Symlink(nested, filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if got, err := ReadFileAt(root, filepath.Join("nested", "page.md")); err != nil || string(got) != "page" {
+		t.Fatalf("read regular source: %q, %v", got, err)
+	}
+	for _, name := range []string{"linked.md", filepath.Join("linked", "page.md"), "nested", "../page.md"} {
+		if _, err := ReadFileAt(root, name); err == nil {
+			t.Errorf("ReadFileAt accepted %q", name)
+		}
+	}
+}

@@ -28,7 +28,7 @@ Nida requires these template names somewhere in the site or its theme:
 - `post` and `page`, for content pages
 - `section` (or `list`), once the site has sections such as `content/posts/`
 
-Taxonomy pages use `taxonomy_list` and `taxonomy_single`, or a single `taxonomy` template, and `404.html` renders the not-found page. A docs site can make `post.html` reuse the same layout as `page.html`. Templates can come from a theme instead of `templates/`; see [Themes](@/guide/themes.md#override-order) for how the two combine.
+Taxonomy pages use `taxonomy_list` and `taxonomy_single`, with `taxonomy` as a fallback for either. Add `404.html` to customize the built-in not-found page. A docs site can make `post.html` reuse the same layout as `page.html`. Templates can come from a theme instead of `templates/`; see [Themes](@/guide/themes.md#override-order) for how the two combine.
 
 ## Template context
 
@@ -43,7 +43,7 @@ Every template receives:
 - `.CurrentURL` for the current route, and `.HomeURL` (`/`)
 - `.CanonicalURL` for the absolute canonical URL
 - `.BasePath` for the path prefix derived from `base_url`
-- `.Paginator` on paginated section and taxonomy pages, with `.CurrentIndex` and `.NumberPagers` (1-based page and page count), `.Previous` and `.Next` URLs, `.PageLinks` (each with `.Number`, `.URL`, `.Current`), and `.Pages`
+- `.Paginator` on section and taxonomy lists with more than one page, with `.CurrentIndex` and `.NumberPagers` (1-based page and page count), `.Previous` and `.Next` URLs, `.PageLinks` (each with `.Number`, `.URL`, `.Current`), and `.Pages`
 - `.Taxonomy`, `.Term`, and `.Terms` on taxonomy pages; see [Taxonomy pages](#taxonomy-pages)
 - `.Robots` for the configured `robots_meta` value
 - `.Theme.Extra` for the theme `[extra]` table merged with the site's `[extra]` (site values win)
@@ -290,14 +290,14 @@ On top of Go's built-in template functions, Nida provides:
 | `slugify`, `urlize` | `slugify "Hello World"` | `hello-world`. |
 | `t` | `t "read_more"` | Translate a UI string. See [Translations](#translations). |
 | `documentDirection` | `documentDirection .Config.Language` | `rtl` or `ltr` for a language code. |
-| `now` | `(now).Year` | The build time. |
+| `now` | `(now).Year` | The current time when the template calls the function. |
 | `sortDesc` | `range sortDesc $names` | Sort a list of strings in reverse. |
 | `bundledScripts` | `bundledScripts`, `bundledScripts "math"` | The bundled math stylesheet when `markdown.math` is on, on every page; `"math"` adds it even while math is off. Other arguments, such as `.Page` from older templates, are ignored. Math and diagrams are rendered at build time, so it returns no scripts. See [Bundled files](@/guide/writing.md#bundled-files). |
 | `syntaxCSS` | `<style>{{ syntaxCSS }}</style>` | Highlighting CSS for `syntax_theme`, or for a named [Chroma style](https://xyproto.github.io/splash/docs/) such as `syntaxCSS "github-dark"`. |
 | `add`, `sub` | `add .Paginator.CurrentIndex 1` | Integer math. |
-| `asset`, `assetURL` | `asset "style.css"` | URL for a static file, with the base path and fingerprint applied. |
+| `asset`, `assetURL` | `asset "style.css"` | URL for a static file with the base path. The asset pipeline rewrites eligible HTML references to fingerprinted filenames. |
 | `imageSrcset`, `imagePresetSrcset`, `imagePresetSizes` | | Responsive image attributes, described above. |
-| `imageVariant` | `imageVariant "images/hero.jpg" 768` | URL of one pipeline width variant, `images/hero.768w.jpg`. |
+| `imageVariant` | `imageVariant "images/hero.jpg" 768` | URL for a width variant such as `images/hero.768w.jpg`, with the base path. Enable image processing and include the width in the pipeline settings. |
 | `resizeImage` | `resizeImage "images/hero.jpg" 400 300 "png"` | Resize to exact dimensions and return the URL. The build publishes the derivative under `processed_images/` with a filename based on the source bytes and resize settings; the format is `jpg`, `png`, or `gif` (anything else becomes `jpg`), or empty to keep the source format. |
 | `readFile` | `readFile "static/logo.svg"` | Read a file from the content, template, or static directories, or from a theme's `templates/` or `static/`. |
 | `unsafeHTML`, `unsafeCSS` | `unsafeHTML .Page.BodyHTML` | Mark trusted strings as HTML or CSS. `safeHTML` and `safeCSS` are older names. |

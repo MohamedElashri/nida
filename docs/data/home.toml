@@ -24,7 +24,7 @@ A short post with a summary.
 
 [migrate]
 title = "Coming from another generator?"
-text = "`nida migrate` converts the site, keeps every URL, and writes a report of anything left to do by hand."
+text = "`nida migrate` converts the site, preserves page URLs where possible, and reports what still needs work."
 command = "nida migrate ./old-site ./new-site"
 link = "Migration guide"
 url = "/guide/migrating/"
@@ -67,7 +67,7 @@ items = ["One binary", "Parallel builds", "Live reload", "Offline"]
 icon = "check"
 title = "Catches mistakes early"
 text = "nida check runs the whole build and reports problems before you deploy."
-items = ["Broken links", "Missing images", "Config typos", "External links"]
+items = ["Broken links", "Missing images", "Config typos", "Optional external checks"]
 
 [[features]]
 icon = "globe"

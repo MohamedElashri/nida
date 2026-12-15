@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"bytes"
 	"regexp"
 	"strconv"
 	"strings"
@@ -106,13 +107,17 @@ func nestHeadings(flat []content.Heading) []content.Heading {
 var placeholderPattern = regexp.MustCompile(`\s*@@NIDA_SHORTCODE_HTML_\d+@@`)
 
 func stripPlaceholders(value string) string {
-	return strings.TrimSpace(placeholderPattern.ReplaceAllString(value, ""))
+	if strings.Contains(value, "@@NIDA_SHORTCODE_HTML_") {
+		value = placeholderPattern.ReplaceAllString(value, "")
+	}
+	return strings.TrimSpace(value)
 }
 
 // headingIDs follows goldmark's ID rules for ASCII but keeps Unicode letters,
 // which goldmark drops, and ignores shortcode placeholders.
 type headingIDs struct {
-	values map[string]bool
+	values     map[string]bool
+	nextSuffix map[string]int
 }
 
 // explicitHeadingID finds custom IDs such as {#install} or {#install .wide}
@@ -124,8 +129,10 @@ var explicitHeadingID = regexp.MustCompile(`(?m)^ {0,3}#{1,6}[ \t].*\{[^}\n]*#([
 // duplicate a later custom one.
 func newHeadingIDs(source []byte) *headingIDs {
 	ids := &headingIDs{values: map[string]bool{}}
-	for _, m := range explicitHeadingID.FindAllSubmatch(source, -1) {
-		ids.values[string(m[1])] = true
+	if bytes.IndexByte(source, '{') >= 0 {
+		for _, m := range explicitHeadingID.FindAllSubmatch(source, -1) {
+			ids.values[string(m[1])] = true
+		}
 	}
 	return ids
 }
@@ -156,10 +163,14 @@ func (s *headingIDs) Generate(value []byte, kind ast.NodeKind) []byte {
 		s.values[result] = true
 		return []byte(result)
 	}
-	for i := 1; ; i++ {
+	if s.nextSuffix == nil {
+		s.nextSuffix = make(map[string]int)
+	}
+	for i := max(1, s.nextSuffix[result]); ; i++ {
 		candidate := result + "-" + strconv.Itoa(i)
 		if !s.values[candidate] {
 			s.values[candidate] = true
+			s.nextSuffix[result] = i + 1
 			return []byte(candidate)
 		}
 	}

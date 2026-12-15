@@ -33,6 +33,7 @@ type SiteIndex struct {
 	Taxonomies    []taxonomies.Collection
 	TaxonomyMap   taxonomies.TaxonomyMap
 	RouteRegistry map[string]string
+	queries       *indexQueries
 }
 
 func Load(siteRoot string, cfg config.SiteConfig) (State, error) {
@@ -181,6 +182,8 @@ func buildIndex(pages []content.Page, sections []content.Section, cfg config.Sit
 		return SiteIndex{}, nil, err
 	}
 
+	index.queries = newIndexQueries(index.AllPages, index.Taxonomies)
+
 	return index, sortedPages, nil
 }
 
@@ -300,12 +303,10 @@ func extractTaxonomyValue(extra map[string]any, name string) string {
 }
 
 func buildSectionTree(sections []content.Section, allPages []content.Page) ([]content.Section, map[string]content.Section) {
+	pagesBySection := groupSectionPages(allPages)
 	ptrMap := make(map[string]*content.Section, len(sections))
-
 	for i := range sections {
 		s := &sections[i]
-		pagesInSection := filterPagesForSection(allPages, s.SectionPath)
-		s.Pages = sortPagesBySection(pagesInSection, *s)
 		ptrMap[s.SectionPath] = s
 	}
 
@@ -314,6 +315,9 @@ func buildSectionTree(sections []content.Section, allPages []content.Page) ([]co
 		sortedPaths = append(sortedPaths, path)
 	}
 	slices.SortFunc(sortedPaths, func(a, b string) int {
+		if a == "" || b == "" {
+			return strings.Compare(b, a)
+		}
 		depthA := strings.Count(a, "/")
 		depthB := strings.Count(b, "/")
 		if depthA != depthB {
@@ -323,21 +327,19 @@ func buildSectionTree(sections []content.Section, allPages []content.Page) ([]co
 	})
 
 	for _, path := range sortedPaths {
+		s := ptrMap[path]
+		s.Pages = sortPagesBySection(pagesBySection[path], *s)
+		sortSubsections(s.Sections)
 		if path == "" {
 			continue
 		}
-		s := ptrMap[path]
 		dir := filepath.ToSlash(filepath.Dir(path))
 		if dir == "." {
 			dir = ""
 		}
 		if parent, ok := ptrMap[dir]; ok {
-			sortSubsections(s.Sections)
 			parent.Sections = append(parent.Sections, *s)
 		}
-	}
-	for _, s := range ptrMap {
-		sortSubsections(s.Sections)
 	}
 
 	sectionMap := map[string]content.Section{}
@@ -347,7 +349,7 @@ func buildSectionTree(sections []content.Section, allPages []content.Page) ([]co
 
 	var roots []content.Section
 	rootSection := content.Section{}
-	rootPages := filterPagesForSection(allPages, "")
+	rootPages := pagesBySection[""]
 
 	if existingRoot, ok := ptrMap[""]; ok {
 		rootSection = *existingRoot
@@ -403,14 +405,20 @@ func sortSubsections(sections []content.Section) {
 	})
 }
 
-func filterPagesForSection(pages []content.Page, sectionPath string) []content.Page {
-	var filtered []content.Page
-	for _, page := range pages {
-		if page.SectionPath == sectionPath {
-			filtered = append(filtered, page)
-		}
+func groupSectionPages(pages []content.Page) map[string][]content.Page {
+	counts := make(map[string]int)
+	for i := range pages {
+		counts[pages[i].SectionPath]++
 	}
-	return filtered
+	grouped := make(map[string][]content.Page, len(counts))
+	for section, count := range counts {
+		grouped[section] = make([]content.Page, 0, count)
+	}
+	for i := range pages {
+		section := pages[i].SectionPath
+		grouped[section] = append(grouped[section], pages[i])
+	}
+	return grouped
 }
 
 func sortPagesBySection(pages []content.Page, section content.Section) []content.Page {
@@ -450,6 +458,12 @@ func sortPagesBySection(pages []content.Page, section content.Section) []content
 // without ".md" or "@/"), or returns nil.
 func (index SiteIndex) GetPage(contentPath string) *content.Page {
 	contentPath = normalizeContentPath(contentPath)
+	if index.queries != nil {
+		if i, ok := index.queries.pagePaths()[contentPath]; ok {
+			return &index.AllPages[i]
+		}
+		return nil
+	}
 	for i := range index.AllPages {
 		page := &index.AllPages[i]
 		rel := page.RelativePath

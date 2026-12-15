@@ -33,10 +33,10 @@ func Discover(siteRoot string, cfg config.SiteConfig) ([]Page, []Section, error)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve output dir %q: %w", cfg.OutputDir, err)
 	}
-	return discoverAll(contentRoot, cfg, outputRoot, contentRoot == absSiteRoot)
+	return discoverAll(absSiteRoot, contentRoot, cfg, outputRoot)
 }
 
-func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, scanPublicationState bool) ([]Page, []Section, error) {
+func discoverAll(siteRoot, contentRoot string, cfg config.SiteConfig, outputRoot string) ([]Page, []Section, error) {
 	type fileEntry struct {
 		path     string
 		isIndex  bool
@@ -46,6 +46,7 @@ func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, s
 	var potentialPages []fileEntry
 	bundleDirs := map[string]bool{}
 	stagingRoot := safepath.PublicationStatePath(outputRoot)
+	scanPublicationState := contentRoot == siteRoot
 
 	excluded := map[string]bool{outputRoot: true, stagingRoot: true}
 	if scanPublicationState {
@@ -125,24 +126,50 @@ func discoverAll(contentRoot string, cfg config.SiteConfig, outputRoot string, s
 		return strings.Compare(a.path, b.path)
 	})
 
+	if len(potentialPages) == 0 {
+		return nil, nil, nil
+	}
+	root, err := safepath.OpenDirectory(siteRoot, contentRoot)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open content directory %q: %w", contentRoot, err)
+	}
+	defer root.Close()
+
 	var pages []Page
 	var sections []Section
-
+	parent, parentPath := root, "."
+	defer func() {
+		if parent != root && parent != nil {
+			_ = parent.Close()
+		}
+	}()
 	for _, entry := range potentialPages {
+		rel, err := filepath.Rel(contentRoot, entry.path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("compute relative path for %q: %w", entry.path, err)
+		}
+		if dir := filepath.Dir(rel); dir != parentPath {
+			if parent != root {
+				_ = parent.Close()
+			}
+			parent, parentPath = root, dir
+			if dir != "." {
+				parent, err = safepath.OpenDirectoryAt(root, dir)
+				if err != nil {
+					return nil, nil, fmt.Errorf("open source directory for %q: %w", entry.path, err)
+				}
+			}
+		}
+
+		source := contentFile{path: entry.path, rel: filepath.ToSlash(rel), parent: parent}
 		if entry.isIndex {
-			section, err := loadSection(contentRoot, entry.path, cfg)
+			section, err := source.loadSection(cfg)
 			if err != nil {
 				return nil, nil, err
 			}
 			sections = append(sections, section)
-		} else if entry.isBundle {
-			page, err := loadPage(contentRoot, entry.path, true)
-			if err != nil {
-				return nil, nil, err
-			}
-			pages = append(pages, page)
 		} else {
-			page, err := loadPage(contentRoot, entry.path, false)
+			page, err := source.loadPage(entry.isBundle)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -203,33 +230,41 @@ func synthesizeImplicitSections(pages []Page, sections []Section, cfg config.Sit
 	return append(sections, implicit...)
 }
 
-func loadSection(contentRoot, sourcePath string, cfg config.SiteConfig) (Section, error) {
-	data, err := safepath.ReadFile(contentRoot, sourcePath)
-	if err != nil {
-		return Section{}, fmt.Errorf("read section file %q: %w", sourcePath, err)
-	}
+type contentFile struct {
+	path   string
+	rel    string
+	parent *os.Root
+}
 
+func (f contentFile) parse(kind string) (frontmatter.Document, error) {
+	data, err := safepath.ReadFileAt(f.parent, filepath.Base(f.path))
+	if err != nil {
+		return frontmatter.Document{}, fmt.Errorf("read %s file %q: %w", kind, f.path, err)
+	}
 	doc, err := frontmatter.Parse(data)
 	if err != nil {
-		return Section{}, fmt.Errorf("parse section file %q: %w", sourcePath, err)
+		return frontmatter.Document{}, fmt.Errorf("parse %s file %q: %w", kind, f.path, err)
 	}
+	return doc, nil
+}
 
-	relativePath, err := filepath.Rel(contentRoot, sourcePath)
+func (f contentFile) loadSection(cfg config.SiteConfig) (Section, error) {
+	doc, err := f.parse("section")
 	if err != nil {
-		return Section{}, fmt.Errorf("compute relative path for %q: %w", sourcePath, err)
+		return Section{}, err
 	}
 
 	meta := doc.Metadata
-	sectionPath := filepath.ToSlash(filepath.Dir(filepath.ToSlash(relativePath)))
+	sectionPath := path.Dir(f.rel)
 	if sectionPath == "." {
 		sectionPath = ""
 	}
 
-	slug := DeriveSlug(filepath.Base(filepath.Dir(sourcePath)))
+	slug := DeriveSlug(filepath.Base(filepath.Dir(f.path)))
 
 	return Section{
-		SourcePath:    sourcePath,
-		RelativePath:  filepath.ToSlash(relativePath),
+		SourcePath:    f.path,
+		RelativePath:  f.rel,
 		SectionPath:   sectionPath,
 		BodyMarkdown:  doc.BodyMarkdown,
 		Title:         strings.TrimSpace(meta.Title),
@@ -250,25 +285,16 @@ func loadSection(contentRoot, sourcePath string, cfg config.SiteConfig) (Section
 
 // loadPage loads a regular page or, when bundle is true, an index.md page
 // bundle whose sibling files become resources.
-func loadPage(contentRoot, sourcePath string, bundle bool) (Page, error) {
-	data, err := safepath.ReadFile(contentRoot, sourcePath)
+func (f contentFile) loadPage(bundle bool) (Page, error) {
+	doc, err := f.parse("page")
 	if err != nil {
-		return Page{}, fmt.Errorf("read page file %q: %w", sourcePath, err)
+		return Page{}, err
 	}
-	doc, err := frontmatter.Parse(data)
-	if err != nil {
-		return Page{}, fmt.Errorf("parse page file %q: %w", sourcePath, err)
-	}
-	relativePath, err := filepath.Rel(contentRoot, sourcePath)
-	if err != nil {
-		return Page{}, fmt.Errorf("compute relative path for %q: %w", sourcePath, err)
-	}
-	relativePath = filepath.ToSlash(relativePath)
 	meta := doc.Metadata
 
 	page := Page{
-		SourcePath:     sourcePath,
-		RelativePath:   relativePath,
+		SourcePath:     f.path,
+		RelativePath:   f.rel,
 		RawFrontMatter: doc.RawFrontMatter,
 		BodyMarkdown:   doc.BodyMarkdown,
 		Title:          strings.TrimSpace(meta.Title),
@@ -284,19 +310,19 @@ func loadPage(contentRoot, sourcePath string, bundle bool) (Page, error) {
 		Aliases:        meta.Aliases,
 	}
 
-	dir := path.Dir(relativePath)
+	dir := path.Dir(f.rel)
 	if bundle {
 		page.IsBundle = true
 		page.BundleDir = dir
 		dir = path.Dir(dir)
 		if page.Slug == "" {
-			page.Slug = DeriveSlug(filepath.Base(filepath.Dir(sourcePath)))
+			page.Slug = DeriveSlug(filepath.Base(filepath.Dir(f.path)))
 		}
-		if page.Resources, err = collectBundleResources(filepath.Dir(sourcePath)); err != nil {
-			return Page{}, fmt.Errorf("collect resources for bundle %q: %w", sourcePath, err)
+		if page.Resources, err = collectBundleResources(f.parent.FS()); err != nil {
+			return Page{}, fmt.Errorf("collect resources for bundle %q: %w", f.path, err)
 		}
 	} else if page.Slug == "" {
-		base := filepath.Base(sourcePath)
+		base := filepath.Base(f.path)
 		page.Slug = DeriveSlug(strings.TrimSuffix(base, filepath.Ext(base)))
 	}
 	if dir != "." {
@@ -305,8 +331,8 @@ func loadPage(contentRoot, sourcePath string, bundle bool) (Page, error) {
 	return page, nil
 }
 
-func collectBundleResources(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+func collectBundleResources(dir fs.FS) ([]string, error) {
+	entries, err := fs.ReadDir(dir, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -331,13 +357,20 @@ func collectBundleResources(dir string) ([]string, error) {
 
 func LoadPage(contentRoot, sourcePath string, cfg config.SiteConfig) (Page, error) {
 	name := filepath.Base(sourcePath)
-	if name == "index.md" {
-		return loadPage(contentRoot, sourcePath, true)
-	}
 	if name == "_index.md" {
 		return Page{}, fmt.Errorf("cannot load _index.md as a page (it is a section index)")
 	}
-	return loadPage(contentRoot, sourcePath, false)
+	rel, err := filepath.Rel(contentRoot, sourcePath)
+	if err != nil {
+		return Page{}, fmt.Errorf("compute relative path for %q: %w", sourcePath, err)
+	}
+	parent, err := safepath.OpenDirectory(contentRoot, filepath.Dir(sourcePath))
+	if err != nil {
+		return Page{}, fmt.Errorf("open source directory for %q: %w", sourcePath, err)
+	}
+	defer parent.Close()
+	source := contentFile{path: sourcePath, rel: filepath.ToSlash(rel), parent: parent}
+	return source.loadPage(name == "index.md")
 }
 
 func isContentRoot(path, contentRoot string) bool {

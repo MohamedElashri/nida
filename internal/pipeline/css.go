@@ -23,13 +23,9 @@ var (
 	cssImportPattern = regexp.MustCompile(`@import\s+(?:"([^"]*)"|'([^']*)')`)
 )
 
-// finishStylesheets rewrites and fingerprints held-back stylesheets. A
+// emitStylesheets rewrites and fingerprints held-back stylesheets. A
 // stylesheet that imports another waits for it, so the import can name the
 // imported file's hash; an import cycle is written with what is known.
-func finishStylesheets(outputRoot string, pending []pendingStylesheet, manifest Manifest, basePath string) error {
-	return emitStylesheets(pending, manifest, basePath, directoryEmitter(outputRoot, outputRoot))
-}
-
 func emitStylesheets(pending []pendingStylesheet, manifest Manifest, basePath string, emit EmitFile) error {
 	waiting := make(map[string]bool, len(pending))
 	for _, sheet := range pending {

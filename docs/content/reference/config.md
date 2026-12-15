@@ -12,7 +12,6 @@ The implementation lives in [`internal/config`](https://github.com/MohamedElashr
 ## Minimal config
 
 ```toml
-
 base_url = "https://example.com/"
 title = "My Site"
 ```
@@ -25,7 +24,6 @@ Nida warns about keys it does not recognize, for example `warning: unknown confi
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-
 | `base_url` | string | required | Absolute `http` or `https` URL for the site. May include a path such as `/nida/`. |
 | `title` | string | required | Site title. |
 | `description` | string | empty | Site description used by templates and generated metadata. |
@@ -43,7 +41,7 @@ Nida warns about keys it does not recognize, for example `warning: unknown confi
 | `future` | boolean | `false` | Include pages whose `date` is in the future. Future-dated pages are skipped by default so scheduled posts stay hidden until the next build after their date. |
 | `updated_from_git` | boolean | `false` | Set each page's `updated` date from the last git commit that changed its file, unless front matter sets `updated`. Uses one `git log` call per build; skipped outside a git repository. |
 | `edit_url` | string | empty | Prefix for `.EditURL`, the link to a page's source. For GitHub, use `https://github.com/user/repo/edit/main/content/`. |
-| `robots_meta` | string | empty | Value exposed to templates as `.Robots` for a `<meta name="robots">` tag, such as `"noai, noimageai"`. The 404 page always adds `noindex`. |
+| `robots_meta` | string | empty | Value exposed to templates as `.Robots` for a `<meta name="robots">` tag, such as `"noai, noimageai"`. The 404 template context includes `noindex` in `.Robots`. The built-in 404 page also emits the tag. |
 | `minify_html` | boolean | `false` | Minify rendered HTML output. |
 | `syntax_theme` | string | `github` | [Chroma style](https://xyproto.github.io/splash/docs/) for the `syntaxCSS` template function. Code blocks are rendered with `z-` CSS classes, so a theme must include highlighting CSS, either a static stylesheet or `<style>{{ syntaxCSS }}</style>`. |
 | `extra` | table | empty | Custom values available to templates as `.Config.Extra`. |
@@ -65,7 +63,7 @@ unsafe_html = false
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `markdown.hard_wraps` | boolean | `false` | Render single newlines inside a paragraph as `<br>`. Off by default, matching CommonMark: a single newline is a space and a blank line starts a new paragraph. |
+| `markdown.hard_wraps` | boolean | `false` | Render single newlines inside a paragraph as `<br>`. Off by default, so single newlines are soft breaks and a blank line starts a new paragraph. |
 | `markdown.heading_anchors` | boolean | `false` | Append a `#` self-link to each heading. See [Writing Content](@/guide/writing.md#table-of-contents). |
 | `markdown.math` | boolean | `false` | Render `$...$` and `$$...$$` TeX to MathML at build time. While off, TeX in content fails the build. See [Writing Content](@/guide/writing.md#math). |
 | `markdown.math_font` | string | `latin-modern` | Site-wide math stylesheet: `latin-modern` ships Latin Modern Math (390 KB), `local` uses the reader's installed math fonts (10 KB), and `none` ships nothing. See [Math fonts](@/guide/writing.md#math-fonts). |
@@ -88,7 +86,7 @@ paginate_path = "page"
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `sections.default_page_template` | string | empty | Default template for pages when neither the page `template` nor the section `page_template` is set. Falls back to `post`, then `page`. |
-| `sections.default_sort_by` | string | `date` | Default section sort mode: `date` (newest first), `title`, `weight` (lowest first), or `none` (file order). Ties sort by slug. |
+| `sections.default_sort_by` | string | `date` | Default section sort mode: `date` (newest first), `title`, `weight` (lowest first), or `none` (the site index's date-descending, then slug order). The other modes break ties by slug. |
 | `sections.paginate_by` | integer | `0` | Section pagination size. Falls back to top-level `paginate` when unset. |
 | `sections.paginate_path` | string | `page` | Path segment used for paginated section pages. A section's own `paginate_path` front matter takes precedence. |
 
@@ -105,7 +103,7 @@ The homepage template receives recent pages in `.Pages`.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `home.sections` | array of strings | empty | Root sections to list on the homepage. Empty includes every section. Nested sections match by root, so `posts/2026` matches `posts`. |
-| `home.limit` | integer | `0` | Most recent pages the homepage lists, split into pages of `paginate`. `0` lists all of them. |
+| `home.limit` | integer | `0` | Most recent pages the homepage lists, split using the root section's pagination size. `0` applies no limit. |
 
 ## Taxonomies
 
@@ -182,7 +180,7 @@ sections = ["posts"]
 
 Sections with `generate_feeds = true` in their `_index.md` get their own feed at `<section>/feed.xml`, which includes pages in nested sections. Taxonomies with `feed = true` get one feed per term. Scoped feeds use the same filename and limit as the site feed.
 
-Entries use the page `description` as the summary, falling back to the [page summary](@/guide/writing.md#summaries), and include the full rendered HTML with links made absolute. An entry's `updated` time comes from the page's `updated` front matter when that is newer than `date`.
+Entries use the page `description` as the summary, falling back to the [page summary](@/guide/writing.md#summaries), and include the full rendered HTML with links made absolute. An entry uses the page's `updated` time when it is newer than `date`. It can come from front matter or from Git when `updated_from_git` is enabled.
 
 ## RSS
 
@@ -196,7 +194,7 @@ limit = 20
 sections = ["posts"]
 ```
 
-The keys mean the same as in `[feed]`. The defaults are `enabled = false` and `filename = "rss.xml"`. `rss.filename` must differ from `feed.filename`.
+The keys mean the same as in `[feed]`. The defaults are `enabled = false` and `filename = "rss.xml"`. When both feeds are enabled, give them different filenames.
 
 ## Sitemap
 
@@ -302,7 +300,7 @@ entry_dir = "css"
 | `pipeline.fingerprint` | boolean | `false` | Fingerprint eligible static assets and rewrite matching references in HTML and in stylesheets' `url()` and `@import`. |
 | `pipeline.minify_css` | boolean | `false` | Minify CSS assets. |
 | `pipeline.minify_js` | boolean | `false` | Minify JavaScript assets. |
-| `pipeline.images.enabled` | boolean | `false` | Process image assets. |
+| `pipeline.images.enabled` | boolean | `false` | Generate width variants for PNG, JPEG, and GIF files. |
 | `pipeline.images.referenced_only` | boolean | `true` | Limit generated widths to image references found in rendered markup. |
 | `pipeline.images.widths` | integer array | `[480, 768, 1200]` | Widths available for generated image variants. |
 | `pipeline.images.quality` | integer | `85` | JPEG quality. |
@@ -310,7 +308,7 @@ entry_dir = "css"
 | `pipeline.images.png_compression` | string | `"fast"` | Use `"default"` for standard PNG compression, which can produce smaller files. Both modes preserve pixels. |
 | `pipeline.images.presets.<name>.widths` | integer array | see below | Additional available widths for a named image preset. |
 | `pipeline.images.presets.<name>.sizes` | string | see below | HTML `sizes` value returned by `imagePresetSizes`. |
-| `pipeline.scss.enabled` | boolean | `false` | Compile SCSS with the `sass` command when the CLI is run with `--compile-sass`. Sources are each theme's `scss/` directory and the site's `static/<entry_dir>/`; files starting with `_` are partials and are not compiled on their own. `.scss` and `.sass` files are not copied to the output, and compiled CSS is minified and, with `fingerprint`, fingerprinted like other stylesheets. |
+| `pipeline.scss.enabled` | boolean | `false` | Compile SCSS with the `sass` command when the CLI is run with `--compile-sass`. Entry points are the top-level `.scss` and `.sass` files in each theme's `scss/` directory and the site's `static/<entry_dir>/`. The compiler can import partials with names starting with `_`. `.scss` and `.sass` files are not copied to the output, and compiled CSS is minified and, with `fingerprint`, fingerprinted like other stylesheets. |
 | `pipeline.scss.entry_dir` | string | `css` | Static subdirectory with the site's SCSS files, and the output directory for compiled CSS. |
 
 Default image presets are `thumb`, `content`, and `hero`. They are intended for small cards, article body images, and full-width hero images.

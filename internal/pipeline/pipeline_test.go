@@ -18,7 +18,7 @@ import (
 	"golang.org/x/image/draw"
 )
 
-func TestProcessCompilesThemeSCSSWithoutSiteStaticDir(t *testing.T) {
+func TestEmitStaticCompilesThemeSCSSWithoutSiteStaticDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake sass shell script is Unix-only")
 	}
@@ -47,8 +47,8 @@ func TestProcessCompilesThemeSCSSWithoutSiteStaticDir(t *testing.T) {
 	cfg.Pipeline.SCSS.Enabled = true
 	cfg.Pipeline.SCSS.EntryDir = "css"
 
-	if _, err := Process(dir, cfg); err != nil {
-		t.Fatalf("Process returned error: %v", err)
+	if _, err := EmitStatic(dir, cfg, testFileEmitter(filepath.Join(dir, cfg.OutputDir)), EmitOptions{}); err != nil {
+		t.Fatalf("EmitStatic returned error: %v", err)
 	}
 
 	got, err := os.ReadFile(filepath.Join(dir, "public", "css", "site.css"))
@@ -81,7 +81,7 @@ func TestImageTargetWidthsIncludesPresetWidths(t *testing.T) {
 	}
 }
 
-func TestResizeVariantsWritesSmallerWidthsOnly(t *testing.T) {
+func TestBundleImageBatchWritesSmallerWidthsOnly(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src", "map.png")
 	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
@@ -99,8 +99,12 @@ func TestResizeVariantsWritesSmallerWidthsOnly(t *testing.T) {
 	cfg := config.DefaultSiteConfig()
 	cfg.Pipeline.Images.Enabled = true
 	out := filepath.Join(dir, "out")
-	if err := ResizeVariants(src, out, cfg); err != nil {
-		t.Fatalf("ResizeVariants returned error: %v", err)
+	batch := NewImageBatch(cfg, EmitOptions{})
+	if err := batch.AddBundle(dir, src, "map.png", testFileEmitter(out)); err != nil {
+		t.Fatal(err)
+	}
+	if err := batch.Flush(); err != nil {
+		t.Fatal(err)
 	}
 	for _, name := range []string{"map.320w.png", "map.480w.png", "map.640w.png", "map.768w.png"} {
 		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
@@ -115,12 +119,18 @@ func TestResizeVariantsWritesSmallerWidthsOnly(t *testing.T) {
 	if err := os.WriteFile(notImage, []byte("text"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ResizeVariants(notImage, out, cfg); err != nil {
+	if err := batch.AddBundle(dir, notImage, "fake.png", testFileEmitter(out)); err != nil {
+		t.Fatal(err)
+	}
+	if err := batch.Flush(); err != nil {
 		t.Fatalf("undecodable files should be skipped, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "fake.320w.png")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected variant for undecodable file: %v", err)
 	}
 }
 
-func TestProcessMinifiesAndFingerprintsThemeAndSiteAssets(t *testing.T) {
+func TestEmitStaticMinifiesAndFingerprintsThemeAndSiteAssets(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
 		"static/site.css":               "body {\n  color : red ;\n}\n/* comment */\n",
@@ -142,8 +152,8 @@ func TestProcessMinifiesAndFingerprintsThemeAndSiteAssets(t *testing.T) {
 	cfg.Pipeline.MinifyCSS = true
 	cfg.Pipeline.MinifyJS = true
 
-	if _, err := Process(root, cfg); err != nil {
-		t.Fatalf("Process returned error: %v", err)
+	if _, err := EmitStatic(root, cfg, testFileEmitter(filepath.Join(root, cfg.OutputDir)), EmitOptions{}); err != nil {
+		t.Fatalf("EmitStatic returned error: %v", err)
 	}
 	read := func(rel string) string {
 		t.Helper()
@@ -164,9 +174,9 @@ func TestProcessMinifiesAndFingerprintsThemeAndSiteAssets(t *testing.T) {
 	}
 
 	cfg.Pipeline.Fingerprint = true
-	manifest, err := Process(root, cfg)
+	manifest, err := EmitStatic(root, cfg, testFileEmitter(filepath.Join(root, cfg.OutputDir)), EmitOptions{})
 	if err != nil {
-		t.Fatalf("Process returned error: %v", err)
+		t.Fatalf("EmitStatic returned error: %v", err)
 	}
 	fp, ok := manifest["theme.js"]
 	if !ok || fp == "theme.js" {
@@ -177,7 +187,7 @@ func TestProcessMinifiesAndFingerprintsThemeAndSiteAssets(t *testing.T) {
 	}
 }
 
-func TestProcessCopiesWebPWithoutResizing(t *testing.T) {
+func TestEmitStaticCopiesWebPWithoutResizing(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "static"), 0o755); err != nil {
 		t.Fatal(err)
@@ -187,8 +197,8 @@ func TestProcessCopiesWebPWithoutResizing(t *testing.T) {
 	}
 	cfg := config.DefaultSiteConfig()
 	cfg.Pipeline.Images.Enabled = true
-	if _, err := Process(root, cfg); err != nil {
-		t.Fatalf("Process returned error: %v", err)
+	if _, err := EmitStatic(root, cfg, testFileEmitter(filepath.Join(root, cfg.OutputDir)), EmitOptions{}); err != nil {
+		t.Fatalf("EmitStatic returned error: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "public", "photo.webp")); err != nil {
 		t.Fatalf("expected the WebP file to be copied: %v", err)
@@ -330,4 +340,38 @@ func emitTestImage(data []byte, rel, source string, cfg config.SiteConfig, stric
 		return err
 	}
 	return batch.Flush()
+}
+
+func testFileEmitter(root string) EmitFile {
+	return func(rel, _ string, body io.Reader) error {
+		data, err := io.ReadAll(body)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	}
+}
+
+func TestEmitStaticRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target.txt")
+	writeFile(t, target, "data")
+	static := filepath.Join(root, "static")
+	if err := os.Mkdir(static, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(static, "linked.txt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	emit := func(name, _ string, _ io.Reader) error {
+		t.Fatalf("unexpected emission of %q", name)
+		return nil
+	}
+	if _, err := EmitStatic(root, config.DefaultSiteConfig(), emit, EmitOptions{}); err == nil {
+		t.Fatal("expected static symlink to be rejected")
+	}
 }

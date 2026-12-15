@@ -78,7 +78,7 @@ Rendering takes a `markdown.Env`:
 
 Before Goldmark sees the source, `processShortcodes` records each shortcode's rendered HTML and inserts a marker at a known source offset. The shortcode parsers recognize markers at their recorded offsets and turn them into inline or block nodes. The renderer emits the stored HTML only for those nodes. A marker consumed by Markdown syntax such as a link destination is reported as an error.
 
-- `codeRanges` marks fenced code blocks and inline code first, so shortcode syntax inside code is left alone.
+- `literalRanges` uses Goldmark to find fenced blocks, indented code blocks, inline code, and HTML comments. The shortcode scanner leaves those ranges intact.
 - `{{< name >}}` tags are parsed with named and positional arguments. A tag with a matching `{{< /name >}}` is paired; nested tags of the same name are counted.
 - The parser treats a shortcode on its own lines as a block. Other shortcodes in Markdown text render inline.
 - Paired bodies are rendered recursively for `.InnerHTML`.
@@ -93,7 +93,7 @@ Nida supports Zola-style internal links such as:
 [Read more](@/posts/hello.md)
 ```
 
-`site.Load` builds a path lookup before Markdown rendering. Link and image renderers call `resolveWithBasePath`: if a path is known, it becomes the routed URL prefixed with the `base_url` path, so links work on sites published under a subpath. Unknown paths are left alone, and `nida check` reports them.
+`site.LoadForBuild` builds a path lookup before Markdown rendering. Link and image renderers call `resolveWithBasePath`: if a path is known, it becomes the routed URL prefixed with the `base_url` path, so links work on sites published under a subpath. Unknown paths are left alone, and `nida check` reports them.
 
 ## URL Safety
 
@@ -111,7 +111,7 @@ External link attributes are controlled by `[markdown]` settings.
 
 Fenced code blocks are rendered by `internal/highlight` using the configured syntax theme. `parseCodeInfo` reads options from the info string, such as `go {title="main.go", hl_lines="2-3", linenos=true}`. `hl_lines` count from the first line of the block and are shifted by `linenostart` before they reach Chroma. A `mermaid` block is not highlighted: `internal/diagram` renders it to SVG with Pele, and the SVG is written inside `<div class="diagram">`. A diagram Pele cannot parse is a render error.
 
-Pele and Temml are JavaScript libraries run by `internal/jsengine` in goja, a JavaScript engine written in Go. Each library has a pool of at most four runtimes, started only when a site first needs one, and results are cached by input, so `nida serve` rebuilds only re-render diagrams and formulas that changed. A call that runs longer than 10 seconds is interrupted.
+Pele and Temml are JavaScript libraries run by `internal/jsengine` in goja, a JavaScript engine written in Go. Each library has a pool of at most four runtimes, started only when a site first needs one, and successful results are cached by input in bounded caches that survive preview rebuilds. A call that runs longer than 10 seconds is interrupted.
 
 The libraries and goja are pinned in `third_party/`. `third_party/js/package-lock.json` pins Pele and Temml, and Dependabot opens pull requests that bump it; CI automatically runs `make vendor-js` to regenerate the embedded scripts, stylesheets, fonts, and the `TemmlVersion` constant, committing them to the branch. goja is a patched copy in `third_party/goja`, built as part of the nida module and imported as `github.com/MohamedElashri/nida/third_party/goja`, that drops the collation tables behind `String.prototype.localeCompare`, which neither library calls; a weekly workflow opens an issue when upstream goja moves. See `third_party/README.md`.
 

@@ -1,6 +1,6 @@
 +++
 title = "Serve Mode And Rebuilds"
-description = "How local serving, watching, livereload, and incremental rebuilds work."
+description = "How local serving, file watching, live reload, and rebuild caching work."
 weight = 70
 template = "page"
 +++
@@ -9,7 +9,7 @@ template = "page"
 
 ## Server
 
-The preview server streams files directly. With live reload enabled, it buffers successful HTML responses to insert the reload script.
+The preview server serves files from the published tree. With live reload enabled, it buffers successful HTML GET responses to insert the reload script.
 
 `internal/server.Start` serves the configured output directory over HTTP. It:
 
@@ -35,7 +35,7 @@ If Linux reports that its event queue overflowed, Nida switches to polling and r
 
 On macOS, the native watcher monitors both files and directories: directory events alone do not report edits to existing files. Watches are refreshed when files or directories are replaced, including atomic saves by editors.
 
-Watching starts before the first build. Changes that happen during a build queue another rebuild. The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
+Watching starts before the first build. Changes that happen during a build queue another rebuild. Events can coalesce because each rebuild reads the current source tree. The watcher skips output directories and VCS directories so generated files do not trigger rebuild loops.
 
 Changes inside the site are reported as site-relative paths. If the selected config is outside the site, Nida watches that file separately and reports its full path. Rebuild callbacks run one at a time.
 
@@ -43,7 +43,9 @@ Changes inside the site are reported as site-relative paths. If the selected con
 
 Builds and preview reuse unchanged responsive image variants across sessions. Cached bytes live in the publication journal beside the output directory so the watcher skips them. Interrupting preview cancels image work before publishing and closes open live reload connections.
 
-Every source change runs the same render and publish pipeline as `nida build`. Replacing the complete output tree removes deleted routes, old fingerprints, obsolete image variants, and files from themes that are no longer active. The watcher skips the output tree and the temporary paths used to publish it.
+A preview rebuild uses the same render and publish pipeline as `nida build`. It reuses Markdown results within the preview session when the source, route lookup, Markdown settings, translations, and referenced images still match. Pages with shortcode syntax render again so their templates can use current site data and emit assets.
+
+Replacing the complete output tree removes deleted routes, old fingerprints, obsolete image variants, and files from themes that are no longer active. The watcher skips the output tree and the publication journal.
 
 If generation fails, the server keeps serving the last successful build. The next source event reads the whole source tree again. A successful publication sends a livereload event.
 

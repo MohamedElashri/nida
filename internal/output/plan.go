@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/parallel"
@@ -21,16 +22,27 @@ type planEntry struct {
 	source string
 }
 
+type plannedPage struct {
+	path string
+	html string
+}
+
 // Plan records ownership of every output file. With a staging directory it
 // also writes files there. A nil staging directory only records destinations.
 type Plan struct {
-	stage *os.Root
-	files map[string]planEntry
-	dirs  map[string]planEntry
+	stage   *os.Root
+	files   map[string]planEntry
+	dirs    map[string]planEntry
+	pages   []plannedPage
+	created map[string]bool
 }
 
 func NewPlan(stage *os.Root) *Plan {
-	return &Plan{stage: stage, files: map[string]planEntry{}, dirs: map[string]planEntry{}}
+	p := &Plan{stage: stage, files: map[string]planEntry{}, dirs: map[string]planEntry{}}
+	if stage != nil {
+		p.created = map[string]bool{".": true}
+	}
+	return p
 }
 
 func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan, error) {
@@ -45,12 +57,8 @@ func (p *Plan) addPublicationMarker(cfg config.SiteConfig) error {
 	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(previewMarker(cfg)))
 }
 
-// Pages validates ownership in render order before staging independent HTML files.
-func (p *Plan) Pages(ctx context.Context, pages []render.Page) error {
-	type plannedPage struct {
-		path string
-		html string
-	}
+// AddPages claims paths in render order so later producers cannot overwrite them.
+func (p *Plan) AddPages(ctx context.Context, pages []render.Page) error {
 	var files []plannedPage
 	if p.stage != nil {
 		files = make([]plannedPage, 0, len(pages))
@@ -73,11 +81,30 @@ func (p *Plan) Pages(ctx context.Context, pages []render.Page) error {
 			files = append(files, plannedPage{path, page.Content})
 		}
 	}
-	_, err := parallel.Map(files, func(page plannedPage) (struct{}, error) {
+	p.pages = files
+	return nil
+}
+
+// WritePages transforms and stages the claimed pages in parallel.
+func (p *Plan) WritePages(ctx context.Context, rewrite func(path, source string) string) error {
+	for _, page := range p.pages {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		if err := p.makeDirectory(filepath.Dir(page.path)); err != nil {
+			return err
+		}
+	}
+	_, err := parallel.Map(p.pages, func(page plannedPage) (struct{}, error) {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
 				return struct{}{}, err
 			}
+		}
+		if rewrite != nil {
+			page.html = rewrite(filepath.ToSlash(page.path), page.html)
 		}
 		return struct{}{}, p.write(page.path, strings.NewReader(page.html))
 	})
@@ -94,6 +121,9 @@ func (p *Plan) HasFile(relativePath string) bool {
 func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 	path, err := p.claim(relativePath, source)
 	if err != nil || p.stage == nil {
+		return err
+	}
+	if err := p.makeDirectory(filepath.Dir(path)); err != nil {
 		return err
 	}
 	return p.write(path, body)
@@ -129,11 +159,29 @@ func (p *Plan) claim(relativePath, source string) (string, error) {
 	return path, nil
 }
 
-func (p *Plan) write(path string, body io.Reader) error {
-	parent := filepath.Dir(path)
-	if err := p.stage.MkdirAll(parent, 0o755); err != nil {
+// makeDirectory records directories built by this plan so parallel page
+// writes can open their destinations directly.
+func (p *Plan) makeDirectory(dir string) error {
+	if p.created[dir] {
+		return nil
+	}
+	if err := p.makeDirectory(filepath.Dir(dir)); err != nil {
 		return err
 	}
+	if err := p.stage.Mkdir(dir, 0o755); err != nil {
+		if !os.IsExist(err) {
+			return err
+		}
+		info, statErr := p.stage.Lstat(dir)
+		if statErr != nil || !info.IsDir() {
+			return err
+		}
+	}
+	p.created[dir] = true
+	return nil
+}
+
+func (p *Plan) write(path string, body io.Reader) error {
 	file, err := p.stage.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
@@ -149,5 +197,10 @@ func (p *Plan) write(path string, body io.Reader) error {
 // Use portable output names even when the current build runs on a
 // case-sensitive filesystem.
 func outputPathKey(name string) string {
-	return norm.NFC.String(cases.Fold().String(name))
+	for i := 0; i < len(name); i++ {
+		if name[i] >= utf8.RuneSelf {
+			return norm.NFC.String(cases.Fold().String(name))
+		}
+	}
+	return strings.ToLower(name)
 }
