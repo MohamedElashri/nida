@@ -2,6 +2,13 @@
 
 All notable changes to Nida are documented here.
 
+## [Unreleased]
+
+### Added
+* Add experimental signed site releases with `nida keygen`, `nida build --sign-key`, and `nida verify`. Verify local or deployed files against a trusted publisher key and optionally pin a release ID.
+* Signed builds publish `trust.html` with the publisher key fingerprint, verification instructions, and links to the signed release files.
+* The docs Pages workflow signs and verifies production releases and links to `trust.html` in the footer.
+
 ## [0.8.10] - 2026-12-15
 
 ### Changed

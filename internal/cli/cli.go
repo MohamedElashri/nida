@@ -44,6 +44,8 @@ type commandOptions struct {
 	external          bool
 	allowPrivateLinks bool
 	compileSass       bool
+	signKey           string
+	sourceRevision    string
 	buildContext      context.Context
 	imageCache        *pipeline.ImageVariantCache
 	markdownCache     *markdown.PageCache
@@ -62,10 +64,12 @@ type initOptions struct {
 }
 
 type buildResult struct {
-	cfg   config.SiteConfig
-	path  string
-	state site.State
-	pages []render.Page
+	cfg            config.SiteConfig
+	path           string
+	state          site.State
+	pages          []render.Page
+	releaseID      string
+	releaseInfoURL string
 }
 
 func run(stdout, stderr io.Writer, args []string) int {
@@ -99,6 +103,10 @@ func run(stdout, stderr io.Writer, args []string) int {
 			return writeCommandError(stderr, err)
 		}
 		return runBuild(stdout, stderr, opts)
+	case "keygen":
+		return runKeygen(stdout, stderr, args[1:])
+	case "verify":
+		return runVerify(stdout, stderr, args[1:])
 	case "serve":
 		opts, err := parseServeFlags(args[1:])
 		if err != nil {
@@ -248,10 +256,21 @@ func parseBuildFlags(args []string) (commandOptions, error) {
 	opts := commandOptions{}
 	addSiteFlags(fs, &opts)
 	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run the local Sass compiler for trusted site input")
+	fs.Func("sign-key", "sign the build with an Ed25519 private key", func(value string) error {
+		if value == "" {
+			return errors.New("signing key path is required")
+		}
+		opts.signKey = value
+		return nil
+	})
+	fs.StringVar(&opts.sourceRevision, "source-revision", "", "record a full Git commit ID in the signed release")
 	addContentFlags(fs, &opts)
 
 	if err := parseSiteArgs(fs, &opts, args); err != nil {
 		return commandOptions{}, err
+	}
+	if opts.sourceRevision != "" && opts.signKey == "" {
+		return commandOptions{}, errors.New("--source-revision requires --sign-key")
 	}
 	return opts, nil
 }
@@ -310,6 +329,9 @@ func runInit(stdout, stderr io.Writer, opts initOptions) int {
 
 func runBuild(stdout, stderr io.Writer, opts commandOptions) int {
 	started := time.Now()
+	if opts.signKey != "" {
+		writeWarnings(stderr, []string{experimentalReleaseWarning})
+	}
 	result, err := buildSite(opts)
 	if err != nil {
 		return writeCommandError(stderr, err)
@@ -318,6 +340,9 @@ func runBuild(stdout, stderr io.Writer, opts commandOptions) int {
 
 	colors := colorsFor(stdout)
 	_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t output=%s pages=%d routes=%d rendered=%d time=%s\n", colors.command("nida build:"), colors.success("complete"), result.path, result.cfg.Drafts, result.cfg.OutputDir, len(result.state.Index.AllPages), len(result.state.Index.RouteRegistry), len(result.pages), formatElapsed(time.Since(started)))
+	if result.releaseID != "" {
+		_, _ = fmt.Fprintf(stdout, "Release information %s\nSigned release %s\n", result.releaseInfoURL, result.releaseID)
+	}
 	return 0
 }
 
@@ -420,7 +445,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 		_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "building initial site")
 	}
 
-	next, err := publishSite(opts.siteRoot, activeConfig, path, opts.emitOptions(), opts.markdownCache)
+	next, err := publishSite(opts, activeConfig, path)
 	if ctx.Err() != nil {
 		return 0
 	}
@@ -480,7 +505,7 @@ func buildSite(opts commandOptions) (buildResult, error) {
 	if err != nil {
 		return buildResult{}, err
 	}
-	return publishSite(opts.siteRoot, cfg, path, opts.emitOptions(), opts.markdownCache)
+	return publishSite(opts, cfg, path)
 }
 
 func loadCommandConfig(opts commandOptions) (config.SiteConfig, string, error) {
@@ -540,7 +565,10 @@ func writeUsage(w io.Writer) {
   nida init [PATH]
   nida new [-s PATH] [--site PATH] [-c PATH] [--config PATH] CONTENT_PATH
   nida serve [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [-p PORT] [--port PORT] [--compile-sass]
-  nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [--compile-sass]
+  nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [--compile-sass] [--sign-key FILE [--source-revision COMMIT]]
+  nida keygen PRIVATE_KEY
+  nida verify --key PUBLIC_KEY [--release SHA256] HTTPS_URL
+  nida verify --key PUBLIC_KEY [--release SHA256] --base-url HTTPS_URL DIRECTORY
   nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external [--allow-private-links]] [--compile-sass]
   nida migrate [--from NAME] [--urls keep|redirect] [-n] [--dry-run] [--no-check] [--compile-sass] SOURCE DEST
   nida version
@@ -550,12 +578,16 @@ Commands:
   new     Create a content file from an archetype, e.g. posts/my-post.md
   serve   Build, watch, and serve the local site
   build   Build the site into the configured output directory
+  keygen  Create a private signing key and print its public key
+  verify  Verify a signed site release against a trusted public key
   check   Validate config, content, links, and templates without writing output
   migrate Convert a Hugo, Jekyll, Zola, Eleventy, or Pelican site into a new Nida site
   version Show nida build and version information
 
 serve, build, and check use the current directory as the site root unless
 a PATH argument or --site is given. Flags may come before or after PATH.
+
+Signed site releases are experimental (--sign-key, --source-revision, keygen, verify).
 `)
 }
 

@@ -21,6 +21,9 @@
   </div>
   <div class="footer-bottom">
     <p>{{ with (dig .Data "project.license") }}{{ . }} · {{ end }}{{ t "built_with" }} <a href="{{ .BasePath }}/">Nida</a>{{ with (dig .Data "project.version") }} {{ . }}{{ end }}.</p>
+    {{- if dig .Data "pages.signed" }}
+    <p><a href="{{ .BasePath }}/trust.html">{{ t "release_verification" }}</a></p>
+    {{- end }}
   </div>
 </footer>
 {{- end -}}

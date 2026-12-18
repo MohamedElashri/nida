@@ -70,6 +70,49 @@ Flags:
 - `--base-url`: override `base_url`, for example for preview deployments
 - `--output`, `-o`: override `output_dir` (relative to the site root)
 - `--compile-sass` runs the local Sass compiler for enabled entry points on trusted sites.
+- `--sign-key FILE` (experimental) signs the final files after asset processing and HTML rewriting. It requires an Ed25519 private PEM key outside the site root and an HTTPS `base_url`. It reserves `trust.html`, `nida-release.json`, and `nida-release.sig` for the signed build.
+- `--source-revision COMMIT` (experimental) records a full lowercase Git commit ID declared by the signer. Use `--source-revision "$(git rev-parse HEAD)"` from a clean checkout. It requires `--sign-key`.
+
+## Keygen
+
+**Experimental.** This command prints the public key to standard output and sends the experimental notice to standard error.
+
+```bash
+nida keygen /path/to/private.pem > publisher.pub.pem
+```
+
+Creates an Ed25519 PKCS#8 private PEM key and prints its public key in PEM format.
+
+- The destination must be a new file.
+- On Unix, Nida writes the private key with mode `0600`. The build requires owner-only access to the key on Unix.
+- A signed build checks for copies of the active key, including PEM copies with different line endings and files containing exactly its decoded key bytes. It decodes PEM blocks in the first 8 KiB of each staged file.
+- If a private key is compromised, retire it from release jobs and share a replacement public key through the original trusted channel. Readers must update their verification keys.
+
+## Verify
+
+**Experimental.** The command and release file formats may change.
+
+```bash
+nida verify --key publisher.pub.pem https://example.com/nida/
+nida verify --key publisher.pub.pem --base-url https://example.com/nida/ ./my-site/public
+```
+
+Nida checks the signature with a trusted public PEM key supplied through `--key`. It checks the signed HTTPS base URL, then compares each listed file's digest and size.
+
+| Target | What Nida checks |
+| --- | --- |
+| Local directory | Checks all listed files and rejects extra files. Supply the expected site URL with `--base-url`. |
+| HTTPS URL | The response body Nida receives for each listed file. Nida requests public URLs directly, maps `index.html` to its directory URL, and rejects redirects. |
+
+Live verification covers the responses fetched by Nida. HTTP headers, unlisted URLs, external resources, and responses served to browsers or other clients fall outside that coverage. Browser visits use the browser's regular HTTPS checks.
+
+Pass `--release SHA256` to require a specific release. To detect a rollback, obtain the expected current release ID independently of the deployment. Without a pinned ID, an older release can pass if it has a valid signature for the site.
+
+The build prints the release ID. On success, `nida verify` prints the same ID alongside the site URL, file count, and any declared source revision. Verification errors exit with status 1.
+
+Signed builds also print the URL of the signed information page. It shows the publisher key's SHA-256 fingerprint, computed from its DER-encoded SubjectPublicKeyInfo, and explains how to verify the site with a trusted key.
+
+See the [signed releases walkthrough](@/guide/deployment.md#signed-site-releases).
 
 ## Serve
 
