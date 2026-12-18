@@ -2,7 +2,7 @@
 
 All notable changes to Nida are documented here.
 
-## [Unreleased]
+## [0.8.11] - 2026-12-18
 
 ### Added
 * Add experimental signed site releases with `nida keygen`, `nida build --sign-key`, and `nida verify`. Verify local or deployed files against a trusted publisher key and optionally pin a release ID.
