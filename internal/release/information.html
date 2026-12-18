@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signed release information</title>
+  <style>
+    :root { color-scheme: light dark; }
+    main { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.2; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 1rem; overflow-wrap: anywhere; }
+    pre { overflow-x: auto; padding: .8rem 1rem; border: 1px solid GrayText; border-radius: .35rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Signed release information</h1>
+    <p>This site publishes an experimental Nida release signature. Opening this page shows the publisher's claims. Verification checks the release files against a key you trust.</p>
+    <dl>
+      <dt>Site</dt>
+      <dd><a href="{{ .Site }}">{{ .Site }}</a></dd>
+      <dt>Publisher key fingerprint (SHA-256)</dt>
+      <dd><code>{{ .Fingerprint }}</code></dd>
+      {{ if .Revision }}
+      <dt>Declared source revision</dt>
+      <dd><code>{{ .Revision }}</code></dd>
+      {{ end }}
+    </dl>
+    <h2>Verify this release</h2>
+    <p>Get the publisher's public key through a source you already trust, such as their known repository. Save it as <code>publisher.pub.pem</code> and run this command in a POSIX shell.</p>
+    <pre><code>{{ .VerifyCommand }}</code></pre>
+    <p>Use <code>--release SHA256</code> with a release ID from that trusted source to require a specific release.</p>
+    <ul>
+      <li><a href="{{ .Manifest }}">Release manifest</a></li>
+      <li><a href="{{ .Signature }}">Manifest signature</a></li>
+    </ul>
+  </main>
+</body>
+</html>

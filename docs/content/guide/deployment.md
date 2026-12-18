@@ -17,6 +17,56 @@ Any static file host can serve the generated files. Run the check in CI to catch
 nida check --site ./my-site
 ```
 
+## Signed site releases
+
+> [!NOTE]
+> Signed site releases are experimental. The commands and release file formats may change.
+
+Sign a production build so readers can check whether its HTML and assets match a release approved by a publisher they trust.
+
+### 1. Create a publisher key
+
+Generate the key pair once.
+
+```bash
+mkdir -p ../nida-signing
+nida keygen ../nida-signing/publisher.pem > publisher.pub.pem
+```
+
+- Keep the private key (`publisher.pem`) outside the site root and out of version control. Give only trusted release jobs access.
+- Share the public key (`publisher.pub.pem`) through a channel readers already trust, such as your known source repository or an institutional directory.
+
+### 2. Build and deploy
+
+Use your site's production HTTPS URL, including its base path.
+
+```bash
+nida build ./my-site --base-url https://example.com/nida/ \
+  --sign-key ../nida-signing/publisher.pem
+```
+
+Upload the entire output directory (`./my-site/public` by default).
+
+| File | What's inside |
+| --- | --- |
+| `trust.html` | Signed information page with the site URL, key fingerprint, and verification instructions |
+| `nida-release.json` | Site URL, file list, and each file's size and SHA-256 digest |
+| `nida-release.sig` | Ed25519 signature of the manifest |
+
+The build prints the address of the information page, for example `https://example.com/nida/trust.html`. Link to it from your site so visitors can find the instructions.
+
+Keep host minification and content injection disabled for signed files so the host serves the bytes Nida signed.
+
+### 3. Verify
+
+Use a trusted copy of `publisher.pub.pem` to check the deployed files.
+
+```bash
+nida verify --key publisher.pub.pem https://example.com/nida/
+```
+
+To check the output before uploading or require a specific release ID, see the [verify command](@/reference/cli.md#verify).
+
 ## GitHub Pages
 
 GitHub Pages works well with Nida because Nida produces plain static output. The recommended setup is to keep source files in the repository and let GitHub Actions publish the generated output as a Pages artifact.
@@ -60,7 +110,7 @@ After that, a workflow can upload and deploy the generated site.
 
 ## Workflow shape
 
-Nida's own documentation site follows this model in the [repository workflow](https://github.com/MohamedElashri/nida/blob/main/.github/workflows/pages.yml).
+This example shows a basic Pages build and deployment. Nida's docs add signing and verification in their [repository workflow](https://github.com/MohamedElashri/nida/blob/main/.github/workflows/pages.yml).
 
 The flow is:
 
@@ -80,7 +130,7 @@ Nida builds docs/public
 GitHub Pages deploys docs/public as an artifact
 ```
 
-This workflow builds Nida's documentation from a checkout of the Nida repository.
+This example builds the docs from a checkout of the Nida repository.
 
 ```yaml
 name: pages
@@ -144,6 +194,23 @@ For a separate site repository, install Nida in the build job and use the `nida`
 
 > [!NOTE]
 > `actions/checkout` fetches a single commit by default. With `updated_from_git = true`, a shallow checkout can give pages the same apparent update date. Set `fetch-depth: 0` as shown above.
+
+## Nida docs signing
+
+The Nida Pages workflow signs the production build on `main`, verifies it before upload, and checks the live docs against the release ID from that build. Signed docs link to `trust.html` in the footer.
+
+Maintainer setup before enabling the workflow on `main`:
+
+1. Use a dedicated Ed25519 key for the docs. In GitHub, create the `docs-signing` environment, restrict deployments to the `main` branch, and set its `NIDA_DOCS_SIGNING_KEY` secret to the private PEM.
+2. Add the matching public PEM at `docs/publisher.pub.pem` in the source repository. The workflow requires both values for a production deployment.
+
+To verify from a trusted checkout of the Nida repository, run:
+
+```bash
+go run ./cmd/nida verify --key docs/publisher.pub.pem https://melashri.net/nida/
+```
+
+Local builds, previews, and ordinary CI checks can run without the signing setup.
 
 ## Other hosts
 

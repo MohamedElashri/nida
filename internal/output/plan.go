@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/parallel"
+	"github.com/MohamedElashri/nida/internal/release"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"golang.org/x/text/cases"
@@ -127,6 +129,33 @@ func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 		return err
 	}
 	return p.write(path, body)
+}
+
+// SignRelease adds proof for the final bytes after all output producers finish.
+func (p *Plan) SignRelease(signer *release.Signer) (string, error) {
+	page, err := signer.InformationPage()
+	if err != nil {
+		return "", err
+	}
+	if err := p.Emit(release.InformationPath, "release information page", bytes.NewReader(page)); err != nil {
+		return "", err
+	}
+	body, signature, id, err := signer.Sign(p.stage)
+	if err != nil {
+		return "", err
+	}
+	if err := p.Emit(release.ManifestPath, "signed release manifest", bytes.NewReader(body)); err != nil {
+		return "", err
+	}
+	if err := p.Emit(release.SignaturePath, "release signature", bytes.NewReader(signature)); err != nil {
+		return "", err
+	}
+	// A signed tree belongs to Nida, but serve must refresh it before serving
+	// previews because live reload can change HTML after signing.
+	if err := p.stage.WriteFile(safepath.PublicationOutputMarker, []byte(safepath.PublicationMarker), 0o644); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func (p *Plan) claim(relativePath, source string) (string, error) {

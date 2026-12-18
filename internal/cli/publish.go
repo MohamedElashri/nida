@@ -12,9 +12,9 @@ import (
 	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/diagnostics"
-	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/pipeline"
+	"github.com/MohamedElashri/nida/internal/release"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/safepath"
@@ -100,10 +100,20 @@ func checkPublishedImages(result buildResult, plan *output.Plan, manifest pipeli
 	return nil
 }
 
-func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts pipeline.EmitOptions, cache *markdown.PageCache) (buildResult, error) {
+func publishSite(command commandOptions, cfg config.SiteConfig, configPath string) (buildResult, error) {
+	siteRoot := command.siteRoot
+	opts := command.emitOptions()
 	if opts.Context != nil {
 		if err := opts.Context.Err(); err != nil {
 			return buildResult{}, err
+		}
+	}
+	var signer *release.Signer
+	if command.signKey != "" {
+		var err error
+		signer, err = release.OpenSigner(siteRoot, command.signKey, cfg.BaseURL, command.sourceRevision)
+		if err != nil {
+			return buildResult{}, fmt.Errorf("prepare signed release: %w", err)
 		}
 	}
 	if cfg.Pipeline.Images.Enabled && opts.ImageCache == nil {
@@ -131,13 +141,20 @@ func publishSite(siteRoot string, cfg config.SiteConfig, configPath string, opts
 			return plan.Emit(name, source, body)
 		}
 		var err error
-		result, err = renderBuildState(siteRoot, cfg, configPath, emit, cache)
+		result, err = renderBuildState(siteRoot, cfg, configPath, emit, command.markdownCache)
 		if err != nil {
 			return err
 		}
 		err = emitSite(siteRoot, result, plan, stage, opts)
 		if err != nil {
 			return err
+		}
+		if signer != nil {
+			result.releaseID, err = plan.SignRelease(signer)
+			if err != nil {
+				return fmt.Errorf("stage signed release: %w", err)
+			}
+			result.releaseInfoURL = signer.InformationURL()
 		}
 		if opts.Context != nil {
 			if err := opts.Context.Err(); err != nil {
