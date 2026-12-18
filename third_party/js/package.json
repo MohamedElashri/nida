@@ -4,6 +4,6 @@
   "description": "JavaScript libraries embedded in the nida binary. Dependabot watches this file; after a version change, run `make vendor-js` to regenerate the embedded files.",
   "dependencies": {
     "pele": "1.13.0",
-    "temml": "0.14.0"
+    "temml": "0.14.1"
   }
 }
