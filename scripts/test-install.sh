@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 
+if [ "$#" -gt 1 ]; then
+  echo "usage: sh scripts/test-install.sh [goreleaser-dist]" >&2
+  exit 1
+fi
+dist=
+if [ "$#" -eq 1 ]; then
+  dist="$(CDPATH='' cd "$1" && pwd)"
+fi
+
 installer="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)/docs/static/install.sh"
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/nida-install-test.XXXXXXXX")"
 trap 'rm -rf "$fixture"' EXIT
@@ -61,7 +70,7 @@ package() {
 
 run_installer() (
   cd "$fixture"
-  INSTALL_TEST_ASSETS="$fixture" PATH="$fixture/tools:$PATH" \
+  INSTALL_TEST_ASSETS="${2:-$fixture}" PATH="$fixture/tools:$PATH" \
     NIDA_VERSION="${1:-$version}" NIDA_INSTALL_SYSTEM=0 NIDA_INSTALL_DIR='previous install' \
     sh "$installer"
 )
@@ -91,3 +100,10 @@ mv "$fixture/correct-checksums.txt" "$fixture/checksums.txt"
 expect_rejection 'latest release has a prerelease tag' latest
 run_installer
 test "$("$fixture/previous install/nida" version)" = "nida version $version"
+
+if [ -n "$dist" ]; then
+  # Use the actual snapshot metadata, archive and checksums from GoReleaser.
+  snapshot="$(jq -er '.version | strings | select(length > 0)' "$dist/metadata.json")"
+  run_installer "v$snapshot" "$dist"
+  test "$("$fixture/previous install/nida" version)" = "nida version $snapshot"
+fi
