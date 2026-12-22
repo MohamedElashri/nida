@@ -1,8 +1,11 @@
 package migrate
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"io/fs"
+	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -14,9 +17,18 @@ import (
 	"github.com/MohamedElashri/nida/internal/content"
 	"github.com/MohamedElashri/nida/internal/feeds"
 	"github.com/MohamedElashri/nida/internal/frontmatter"
+	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
+	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/site"
 )
+
+type urlMove struct {
+	f              *planned
+	rel            string
+	oldURL, newURL string
+}
 
 // fixURLs routes the written site with Nida's own router and compares
 // each page's URL with its URL on the old site. A page that moved gets a
@@ -39,14 +51,12 @@ func fixURLs(p *Plan, target, mode string) error {
 		return nil
 	}
 	lookup := site.BuildPathLookup(pages, sections, cfg)
-	taken := servedURLs(target, cfg, pages, sections, lookup)
-
-	type move struct {
-		f              *planned
-		rel            string
-		oldURL, newURL string
+	taken, fixedOutput, assetErr := servedURLs(target, cfg, pages, sections, lookup)
+	if assetErr != nil {
+		p.Report.Add(Manual, "", 0, "Asset outputs could not all be checked (%v). Run `nida check` to check the converted site.", assetErr)
 	}
-	var moves []move
+
+	var moves []urlMove
 	contentPrefix := strings.Trim(filepath.ToSlash(cfg.ContentDir), "/") + "/"
 	finalURL := map[string]string{} // content-relative path -> URL after fixes
 	for rel, u := range lookup {
@@ -72,27 +82,25 @@ func fixURLs(p *Plan, target, mode string) error {
 			p.Report.URLsKept++
 			continue
 		}
-		moves = append(moves, move{f, rel, oldURL, newURL})
-	}
-
-	// A page that moves back to its old URL frees the URL Nida gave it,
-	// so two pages can trade URLs. In redirect mode pages stay where Nida
-	// put them and only claim their old URL for a redirect.
-	if mode == KeepURLs {
-		for _, m := range moves {
-			if taken[m.newURL] == m.rel {
-				delete(taken, m.newURL)
+		// Keep the normal diagnostic for an exact match to a fixed route.
+		// The output plan catches other collisions, such as a case alias
+		// or a page needing a directory where a generated file is written.
+		if owner := taken[oldURL]; owner == "" || lookup[owner] == oldURL {
+			if err := fixedOutput.CheckPageClaim(oldURL); err != nil {
+				p.Report.Add(Manual, f.origin, 0, "The old URL `%s` conflicts with the site's output (%v), so this page moved to `%s`.", oldURL, err, newURL)
+				continue
 			}
 		}
+		moves = append(moves, urlMove{f, rel, oldURL, newURL})
 	}
+
+	selected, conflicts := planURLMoves(moves, pages, lookup, taken, mode)
 	for _, m := range moves {
-		if owner, clash := taken[m.oldURL]; clash && owner != m.rel {
-			p.Report.Add(Manual, m.f.origin, 0, "The old URL `%s` is now used by %s, so this page moved to `%s`. Decide which one keeps the URL.", m.oldURL, owner, m.newURL)
-			if mode == KeepURLs {
-				if other, clash := taken[m.newURL]; clash && other != m.rel {
-					p.Report.Add(Manual, m.f.origin, 0, "This page's new URL `%s` was also claimed by %s; `nida check` will report the conflict until one of them moves.", m.newURL, other)
-				}
-				taken[m.newURL] = m.rel
+		if !selected[m.rel] {
+			if err := conflicts[m.rel]; err != nil {
+				p.Report.Add(Manual, m.f.origin, 0, "The old URL `%s` conflicts with the site's output (%v), so this page moved to `%s`.", m.oldURL, err, m.newURL)
+			} else {
+				p.Report.Add(Manual, m.f.origin, 0, "The old URL `%s` is now used by %s, so this page moved to `%s`. Decide which one keeps the URL.", m.oldURL, taken[m.oldURL], m.newURL)
 			}
 			continue
 		}
@@ -113,7 +121,6 @@ func fixURLs(p *Plan, target, mode string) error {
 			finalURL[m.rel] = m.oldURL
 			p.Report.Add(Changed, m.f.origin, 0, "Set `path` so the page keeps its old URL.")
 		}
-		taken[m.oldURL] = "`" + m.rel + "`"
 		p.Report.URLsMoved++
 		full := filepath.Join(target, filepath.FromSlash(contentPrefix+m.rel))
 		if err := os.WriteFile(full, m.f.doc.Bytes(), 0o644); err != nil {
@@ -124,35 +131,224 @@ func fixURLs(p *Plan, target, mode string) error {
 	return nil
 }
 
-// servedURLs maps every URL the new site will serve, other than redirects
-// a fix may add, to a description of what serves it: pages, sections,
-// taxonomy pages, feeds and other generated files, and static files.
-func servedURLs(target string, cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup map[string]string) map[string]string {
+// planURLMoves validates tentative changes against the portable output paths
+// of regular pages. The caller has already checked against fixed artifacts.
+func planURLMoves(moves []urlMove, pages []content.Page, lookup, taken map[string]string, mode string) (map[string]bool, map[string]error) {
+	conflicts := map[string]error{}
+	keepURLs := mode == KeepURLs
+	selected := map[string]bool{}
+	if !keepURLs {
+		for _, move := range moves {
+			if _, occupied := taken[move.oldURL]; !occupied {
+				selected[move.rel] = true
+			}
+		}
+	}
+	for {
+		if keepURLs {
+			selected = settleURLMoves(moves, taken, conflicts)
+		}
+		if len(selected) == 0 {
+			break
+		}
+		plan := planPageOutputs(pages, lookup, func(rel string) bool { return keepURLs && selected[rel] })
+		ctx := context.Background()
+		before := len(conflicts)
+		for _, move := range moves {
+			if !selected[move.rel] {
+				continue
+			}
+			if err := plan.AddPages(ctx, []render.Page{{URL: move.oldURL}}); err != nil {
+				conflicts[move.rel] = err
+				delete(selected, move.rel)
+			}
+		}
+		if !keepURLs || len(conflicts) == before {
+			break
+		}
+		// A rejected path restores the page's default path. Check again in
+		// case another candidate depended on that output path being freed.
+	}
+	if keepURLs && len(conflicts) > 0 {
+		retryURLMoves(moves, pages, lookup, taken, selected, conflicts)
+	}
+	if keepURLs {
+		for _, move := range moves {
+			if selected[move.rel] && taken[move.newURL] == move.rel {
+				delete(taken, move.newURL)
+			}
+		}
+	}
+	for _, move := range moves {
+		if selected[move.rel] {
+			taken[move.oldURL] = "`" + move.rel + "`"
+		}
+	}
+	return selected, conflicts
+}
+
+func planPageOutputs(pages []content.Page, paths map[string]string, omit func(string) bool) *output.Plan {
+	plan := output.NewPlan(nil)
+	ctx := context.Background()
+	for _, page := range pages {
+		if url, ok := paths[page.RelativePath]; ok && (omit == nil || !omit(page.RelativePath)) {
+			// Existing conflicts are reported by the migration check.
+			_ = plan.AddPages(ctx, []render.Page{{URL: url}})
+		}
+	}
+	return plan
+}
+
+// Recheck rejected outputs once the surviving moves are known. Test dependent
+// moves together so a chain or swap can release all its default paths at once.
+func retryURLMoves(moves []urlMove, pages []content.Page, lookup, taken map[string]string, selected map[string]bool, conflicts map[string]error) {
+	paths := maps.Clone(lookup)
+	pending := make(map[string]urlMove, len(moves))
+	for _, move := range moves {
+		if selected[move.rel] {
+			paths[move.rel] = move.oldURL
+		} else if owner := taken[move.oldURL]; owner == "" || lookup[owner] == move.oldURL {
+			// Fixed outputs and duplicate defaults cannot move out of the way.
+			pending[move.rel] = move
+		}
+	}
+	plan := planPageOutputs(pages, paths, nil)
+	for {
+		changed := false
+		for _, move := range moves {
+			if _, ok := pending[move.rel]; !ok {
+				continue
+			}
+			var group []urlMove
+			members := map[string]bool{}
+			for next, ok := move, true; ok && !members[next.rel]; next, ok = pending[taken[next.oldURL]] {
+				group = append(group, next)
+				members[next.rel] = true
+			}
+			if err := checkRetryPaths(plan, pages, paths, group, members); err != nil {
+				conflicts[move.rel] = err
+				continue
+			}
+			for _, member := range group {
+				paths[member.rel] = member.oldURL
+				selected[member.rel] = true
+				delete(pending, member.rel)
+				delete(conflicts, member.rel)
+			}
+			plan = planPageOutputs(pages, paths, nil)
+			changed = true
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+func checkRetryPaths(plan *output.Plan, pages []content.Page, paths map[string]string, group []urlMove, members map[string]bool) error {
+	ctx := context.Background()
+	if len(group) == 1 {
+		move := group[0]
+		err := plan.CheckPageClaim(move.oldURL)
+		if err == nil {
+			return nil
+		}
+		self := output.NewPlan(nil)
+		_ = self.AddPages(ctx, []render.Page{{URL: move.newURL}})
+		if self.CheckPageClaim(move.oldURL) == nil {
+			return err
+		}
+		// A move can replace its own current filename, including a case change.
+	}
+	trial := planPageOutputs(pages, paths, func(rel string) bool { return members[rel] })
+	for _, move := range group {
+		if err := trial.AddPages(ctx, []render.Page{{URL: move.oldURL}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleURLMoves picks one move per exact destination in plan order. When
+// keeping URLs, a destination becomes free if its owner also moves.
+func settleURLMoves(moves []urlMove, taken map[string]string, conflicts map[string]error) map[string]bool {
+	keep := make(map[string]bool, len(moves))
+	claimed := make(map[string]bool, len(moves))
+	for _, m := range moves {
+		if claimed[m.oldURL] || conflicts[m.rel] != nil {
+			continue
+		}
+		claimed[m.oldURL] = true
+		keep[m.rel] = true
+	}
+	dependents := map[string][]string{}
+	var blocked []string
+	for _, m := range moves {
+		if !keep[m.rel] {
+			continue
+		}
+		owner, occupied := taken[m.oldURL]
+		if !occupied || owner == m.rel {
+			continue
+		}
+		if keep[owner] {
+			dependents[owner] = append(dependents[owner], m.rel)
+		} else {
+			blocked = append(blocked, m.rel)
+		}
+	}
+	for len(blocked) > 0 {
+		rel := blocked[len(blocked)-1]
+		blocked = blocked[:len(blocked)-1]
+		delete(keep, rel)
+		blocked = append(blocked, dependents[rel]...)
+	}
+	return keep
+}
+
+// servedURLs collects current URL owners and plans files whose locations do
+// not depend on the moves: existing aliases, listing pages and pagination,
+// built-in pages, generated files, and static files.
+func servedURLs(target string, cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup map[string]string) (map[string]string, *output.Plan, error) {
 	taken := map[string]string{}
+	fixed := output.NewPlan(nil)
+	reservePage := func(url, owner string) {
+		taken[url] = owner
+		// A pre-existing conflict is still reported by the migration check.
+		_ = fixed.AddPages(context.Background(), []render.Page{{URL: url}})
+	}
+	reserveFile := func(url, owner string) {
+		taken[url] = owner
+		_ = fixed.Emit(strings.TrimPrefix(url, "/"), owner, nil)
+	}
 	for rel, u := range lookup {
 		if strings.HasSuffix(rel, ".md") {
-			taken[u] = rel
+			if _, occupied := taken[u]; occupied {
+				taken[u] = "multiple content files"
+			} else {
+				taken[u] = rel
+			}
 		}
 	}
 	for _, page := range pages {
 		for _, alias := range page.Aliases {
 			if a, err := route.ExplicitPage("alias", alias); err == nil {
-				taken[a] = "an alias of `" + page.RelativePath + "`"
+				reservePage(a, "an alias of `"+page.RelativePath+"`")
 			}
 		}
 	}
+	reservePage(render.NotFoundURL, "Nida's generated `404.html`")
 	if index, _, err := site.BuildIndex(pages, sections, cfg); err == nil {
-		for _, tax := range index.Taxonomies {
-			if !tax.Render {
-				continue
-			}
-			taken[tax.URL] = "the `" + tax.Name + "` taxonomy page"
-			for _, term := range tax.Terms {
-				taken[term.URL] = "the `" + tax.Name + "` term page"
-			}
-		}
+		render.VisitListingRoutes(cfg, index, reservePage)
 		for _, name := range feeds.Filenames(cfg, index) {
-			taken["/"+strings.TrimPrefix(name, "/")] = "Nida's generated `" + name + "`"
+			reserveFile("/"+strings.TrimPrefix(name, "/"), "Nida's generated `"+name+"`")
+		}
+	} else {
+		// A bad content index can hide pagination and implied sections, but
+		// explicit sections still have usable canonical routes.
+		for _, section := range sections {
+			if url, err := site.ResolveSectionURL(section); err == nil {
+				reservePage(url, "the section `"+url+"`")
+			}
 		}
 	}
 	for _, generated := range []struct {
@@ -160,23 +356,24 @@ func servedURLs(target string, cfg config.SiteConfig, pages []content.Page, sect
 		name string
 	}{{cfg.Sitemap.Enabled, cfg.Sitemap.Filename}, {cfg.Robots.Enabled, cfg.Robots.Filename}, {cfg.Search.Enabled, cfg.Search.Filename}} {
 		if generated.on {
-			taken["/"+generated.name] = "Nida's generated `" + generated.name + "`"
+			reserveFile("/"+generated.name, "Nida's generated `"+generated.name+"`")
 		}
 	}
-	static := filepath.Join(target, filepath.FromSlash(cfg.StaticDir))
-	_ = filepath.WalkDir(static, func(full string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(static, full)
-		u := "/" + filepath.ToSlash(rel)
-		taken[u] = "the static file `" + u + "`"
+	// Use the publication pipeline to inventory files such as compiled CSS.
+	// Deferred Sass reserves deterministic paths without running a compiler.
+	_, err := pipeline.EmitStatic(target, cfg, func(rel, _ string, _ io.Reader) error {
+		u := "/" + rel
+		owner := "the asset file `" + u + "`"
+		reserveFile(u, owner)
 		if path.Base(u) == "index.html" {
-			taken[path.Dir(u)+"/"] = "the static file `" + u + "`"
+			taken[strings.TrimSuffix(u, "index.html")] = owner
 		}
 		return nil
-	})
-	return taken
+	}, pipeline.EmitOptions{DeferSass: true, PlanOnly: true})
+	if errors.Is(err, pipeline.ErrSassDeferred) {
+		err = nil
+	}
+	return taken, fixed, err
 }
 
 // checkBundleResources reports page bundles whose resources would land on

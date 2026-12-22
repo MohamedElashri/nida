@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
@@ -33,13 +34,15 @@ type Source interface {
 type Plan struct {
 	// Root is the absolute source site directory.
 	Root string
-	// realRoot is Root with symlinks resolved, for containment checks.
+	// realRoot is the source directory selected by the caller, with the
+	// root path's symlinks resolved before reading files under it.
 	realRoot string
 	Config   *Config
 	Report   *Report
 
-	files map[string]*planned
-	order []string
+	files        map[string]*planned
+	order        []string
+	destinations *output.Plan
 	// skip holds absolute directories that walks must not enter, such as
 	// the destination when it is inside the source.
 	skip []string
@@ -63,17 +66,13 @@ type planned struct {
 }
 
 func newPlan(root string, report *Report) *Plan {
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		realRoot = root
-	}
 	return &Plan{
-		Root:       root,
-		realRoot:   realRoot,
-		Config:     &Config{},
-		Report:     report,
-		files:      map[string]*planned{},
-		candidates: map[string][]byte{},
+		Root:         root,
+		Config:       &Config{},
+		Report:       report,
+		files:        map[string]*planned{},
+		destinations: output.NewPlan(nil),
+		candidates:   map[string][]byte{},
 	}
 }
 
@@ -91,8 +90,7 @@ func (p *Plan) Copy(dest, origin string) {
 		p.Report.Add(Manual, origin, 0, "Not migrated: `%s` is outside the source site.", origin)
 		return
 	}
-	if info, err := os.Lstat(from); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		p.Report.Add(Manual, origin, 0, "Symlink not followed. Copy what it points to into the migrated site if it is needed.")
+	if info, err := os.Lstat(from); err == nil && p.skipNonRegular(origin, info.Mode()) {
 		return
 	}
 	p.add(&planned{dest: dest, origin: origin, from: from})
@@ -103,27 +101,16 @@ func (p *Plan) Copy(dest, origin string) {
 // outside files into the migrated site.
 func (p *Plan) sourcePath(rel string) (string, bool) {
 	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(rel), "/"))
-	if clean == ".." || strings.HasPrefix(clean, "../") {
+	if !filepath.IsLocal(filepath.FromSlash(clean)) {
 		return "", false
 	}
-	full := filepath.Join(p.Root, filepath.FromSlash(clean))
-	return full, p.insideSource(full)
-}
-
-// insideSource reports whether full, with every symlink in it resolved,
-// stays inside the source site. A symlinked parent directory such as
-// themes -> ../elsewhere would otherwise pull outside files in. Paths that
-// do not exist pass; reading them fails on its own.
-func (p *Plan) insideSource(full string) bool {
 	if p.realRoot == "" {
-		// Plans built only for detection skip newPlan.
 		p.realRoot = realPath(p.Root)
 	}
+	full := filepath.Join(p.realRoot, filepath.FromSlash(clean))
+	// A path may not exist yet. The operation using it reports I/O errors.
 	real, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return true
-	}
-	return real == p.realRoot || within(p.realRoot, real)
+	return full, err != nil || real == p.realRoot || within(p.realRoot, real)
 }
 
 // Page plans a content document. dest must be under content/. oldURL is
@@ -177,17 +164,16 @@ func (p *Plan) add(f *planned) {
 		p.Report.Add(Manual, f.origin, 0, "Not migrated: it maps to `%s`, which `%s` already uses. Rename one of them.", f.dest, existing.origin)
 		return
 	}
+	source := "a generated migration file"
+	if f.origin != "" {
+		source = fmt.Sprintf("source file %q", f.origin)
+	}
+	if err := p.destinations.Emit(f.dest, source, nil); err != nil {
+		p.Report.Add(Manual, f.origin, 0, "Not migrated: %v. Rename one of the files.", err)
+		return
+	}
 	p.files[f.dest] = f
 	p.order = append(p.order, f.dest)
-}
-
-// Rel returns the source-relative, forward-slash form of an absolute path.
-func (p *Plan) Rel(abs string) string {
-	rel, err := filepath.Rel(p.Root, abs)
-	if err != nil {
-		return filepath.ToSlash(abs)
-	}
-	return filepath.ToSlash(rel)
 }
 
 // Exists reports whether a source-relative path exists.
@@ -202,14 +188,20 @@ func (p *Plan) Exists(rel string) bool {
 
 // ReadFile reads a source-relative file.
 func (p *Plan) ReadFile(rel string) ([]byte, error) {
+	file, err := p.openFile(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
+}
+
+func (p *Plan) openFile(rel string) (*os.File, error) {
 	full, ok := p.sourcePath(rel)
 	if !ok {
 		return nil, fmt.Errorf("%s is outside the source site", rel)
 	}
-	if info, err := os.Lstat(full); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%s is a symlink, which migrate does not follow", rel)
-	}
-	return os.ReadFile(full)
+	return safepath.OpenFile(p.realRoot, full)
 }
 
 // vcsDirs are never walked and never reported.
@@ -230,8 +222,8 @@ var rootOnlyDirs = map[string]bool{"vendor": true, ".bundle": true, ".cache": tr
 // Walk visits the regular files under the source-relative directory dir,
 // passing each file's source-relative path. It skips version control,
 // dependency, and cache directories, hidden files other than .well-known
-// and .htaccess, and the destination. Symlinks are not followed; each one
-// is reported.
+// and .htaccess, and the destination. Symlinks and other non-regular file
+// entries are skipped and reported.
 func (p *Plan) Walk(dir string, fn func(rel string) error) error {
 	start, ok := p.sourcePath(dir)
 	if !ok {
@@ -245,11 +237,12 @@ func (p *Plan) Walk(dir string, fn func(rel string) error) error {
 		if err != nil {
 			return err
 		}
-		name := d.Name()
-		if d.Type()&fs.ModeSymlink != 0 {
-			p.Report.Add(Manual, p.Rel(abs), 0, "Symlink not followed. Copy what it points to into the migrated site if it is needed.")
-			return nil
+		rel, err := filepath.Rel(p.realRoot, abs)
+		if err != nil {
+			return err
 		}
+		rel = filepath.ToSlash(rel)
+		name := d.Name()
 		if d.IsDir() {
 			if abs == start {
 				return nil
@@ -257,20 +250,35 @@ func (p *Plan) Walk(dir string, fn func(rel string) error) error {
 			switch {
 			case vcsDirs[name] || slices.Contains(p.skip, abs):
 				return fs.SkipDir
-			case filepath.Dir(abs) == p.Root && (rootOnlyDirs[name] || skippedDirs[name] || hiddenName(name)):
+			case filepath.Dir(abs) == p.realRoot && (rootOnlyDirs[name] || skippedDirs[name] || hiddenName(name)):
 				// Tooling at the top of the site: .github/, node_modules/.
 				return fs.SkipDir
 			case skippedDirs[name] || hiddenName(name):
-				p.Report.Add(Review, p.Rel(abs), 0, "Skipped `%s/` as a dependency, cache, or hidden directory. Copy it into the migrated site by hand if the site needs it.", p.Rel(abs))
+				p.Report.Add(Review, rel, 0, "Skipped `%s/` as a dependency, cache, or hidden directory. Copy it into the migrated site by hand if the site needs it.", rel)
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if hiddenName(name) || name == ".DS_Store" {
+		if d.Type()&fs.ModeSymlink == 0 && (hiddenName(name) || name == ".DS_Store") {
 			return nil
 		}
-		return fn(p.Rel(abs))
+		if p.skipNonRegular(rel, d.Type()) {
+			return nil
+		}
+		return fn(rel)
 	})
+}
+
+func (p *Plan) skipNonRegular(rel string, mode fs.FileMode) bool {
+	if mode.IsRegular() {
+		return false
+	}
+	if mode&fs.ModeSymlink != 0 {
+		p.Report.Add(Manual, rel, 0, "Symlink not followed. Copy what it points to into the migrated site if it is needed.")
+	} else {
+		p.Report.Add(Manual, rel, 0, "Not migrated: expected a regular file.")
+	}
+	return true
 }
 
 func hiddenName(name string) bool {
@@ -279,48 +287,31 @@ func hiddenName(name string) bool {
 
 // apply writes the plan into dest.
 func (p *Plan) apply(dest string) error {
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
 	for _, rel := range p.order {
 		f := p.files[rel]
 		target, err := safepath.Join(dest, filepath.FromSlash(rel))
 		if err != nil {
 			return fmt.Errorf("write %s: %w", rel, err)
 		}
+		if f.from != "" {
+			if err := safepath.CopyFile(p.realRoot, f.from, dest, target); err != nil {
+				return fmt.Errorf("write %s: %w", rel, err)
+			}
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		switch {
-		case f.doc != nil:
-			err = os.WriteFile(target, f.doc.Bytes(), 0o644)
-		case f.data != nil:
-			err = os.WriteFile(target, f.data, 0o644)
-		default:
-			err = copyFile(f.from, target)
+		data := f.data
+		if f.doc != nil {
+			data = f.doc.Bytes()
 		}
-		if err != nil {
+		if err := os.WriteFile(target, data, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", rel, err)
 		}
 	}
 	return nil
-}
-
-func copyFile(from, to string) error {
-	if info, err := os.Lstat(from); err != nil {
-		return err
-	} else if info.Mode()&fs.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink, which migrate does not follow", from)
-	}
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
 }

@@ -690,6 +690,39 @@ func TestMigrateReportsStaticOutputConflict(t *testing.T) {
 	}
 }
 
+func TestMigrateDoesNotAssignURLsThatClashWithDeferredSass(t *testing.T) {
+	source := t.TempDir()
+	if err := os.Mkdir(filepath.Join(source, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"_config.yml":      "title: Site\nurl: https://example.com\n",
+		"guide.md":         "---\ntitle: Guide\npermalink: /assets/site.css/guide/\n---\nGuide body.\n",
+		"assets/site.scss": "---\n---\nbody { color: red; }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(source, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range []string{"keep", "redirect"} {
+		t.Run(mode, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "converted")
+			stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+			if code := run(stdout, stderr, []string{"migrate", "--from", "jekyll", "--urls", mode, source, dest}); code != 0 || !strings.Contains(stdout.String(), "check=incomplete") {
+				t.Fatalf("expected migration with Sass deferred, stdout=%q stderr=%q", stdout, stderr)
+			}
+			report, err := os.ReadFile(filepath.Join(dest, "MIGRATION.md"))
+			if err != nil || !bytes.Contains(report, []byte("The old URL `/assets/site.css/guide/` conflicts with the site's output")) {
+				t.Fatalf("expected a stylesheet route conflict, report=%s, err=%v", report, err)
+			}
+			page, err := os.ReadFile(filepath.Join(dest, "content", "guide.md"))
+			if err != nil || bytes.Contains(page, []byte("/assets/site.css/guide/")) {
+				t.Fatalf("expected the guide to keep its default route, page=%s, err=%v", page, err)
+			}
+		})
+	}
+}
+
 func TestMigrationCheckNeedsSass(t *testing.T) {
 	dir := t.TempDir()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}

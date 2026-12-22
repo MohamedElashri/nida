@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -364,17 +362,23 @@ func (s *jekyllSite) walk() error {
 	})
 }
 
-// readHead reports whether a file starts with YAML front matter, the way
+const jekyllHeaderLimit = 64
+
+// hasFrontMatter reports whether a file starts with YAML front matter, the way
 // Utils.has_yaml_header? does.
 func (s *jekyllSite) hasFrontMatter(rel string) bool {
-	f, err := os.Open(filepath.Join(s.p.Root, filepath.FromSlash(rel)))
+	f, err := s.p.openFile(rel)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	head := make([]byte, 64)
-	n, _ := io.ReadFull(f, head)
-	head = bytes.TrimPrefix(head[:n], bomPrefix)
+	var head [jekyllHeaderLimit]byte
+	n, _ := io.ReadFull(f, head[:])
+	return jekyllFrontMatter(head[:n])
+}
+
+func jekyllFrontMatter(data []byte) bool {
+	head := bytes.TrimPrefix(data[:min(len(data), jekyllHeaderLimit)], bomPrefix)
 	line, _, found := bytes.Cut(head, []byte("\n"))
 	return found && string(bytes.TrimRight(line, " \t\r")) == "---"
 }
@@ -386,7 +390,7 @@ func (s *jekyllSite) parse(rel string) (*Document, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if s.hasFrontMatter(rel) {
+	if jekyllFrontMatter(data) {
 		lines := strings.SplitAfter(string(data), "\n")
 		for i := 1; i < len(lines); i++ {
 			trimmed := strings.TrimRight(lines[i], " \t\r\n")

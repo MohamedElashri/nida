@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"html"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
@@ -103,41 +102,14 @@ func renderSectionPages(set templates.Set, cfg config.SiteConfig, theme Theme, i
 		return nil, fmt.Errorf("render section %q: no template for section pages; add section.html (or list.html), or set template in %s/_index.md", where, section.SectionPath)
 	}
 
-	sectionURL := "/" + section.SectionPath + "/"
-	if section.SectionPath == "" {
-		sectionURL = "/"
-	}
-
-	perPage := section.PaginateBy
-	if perPage <= 0 {
-		perPage = cfg.Sections.PaginateBy
-	}
-	if perPage <= 0 {
-		// Validate requires paginate > 0, so every section paginates, and
-		// page 1 occupies sectionURL.
-		perPage = cfg.Paginate
-	}
-
-	var paginatePages []content.Page
-	if section.SectionPath == "" {
-		paginatePages = latestItems(index.AllPages, cfg.Home.Sections, cfg.Home.Limit)
-	} else {
-		paginatePages = section.Pages
-	}
-
-	totalPages := max(1, (len(paginatePages)+perPage-1)/perPage)
+	sectionURL, perPage, paginatePages := sectionPagination(cfg, index, section)
+	totalPages := pageCount(len(paginatePages), perPage)
 	paginatePath := section.PaginatePath
-	if paginatePath == "" {
-		paginatePath = "page"
-	}
 
 	for pageNum := 1; pageNum <= totalPages; pageNum++ {
 		start := (pageNum - 1) * perPage
 		end := min(start+perPage, len(paginatePages))
-		pageURL := sectionURL
-		if pageNum > 1 {
-			pageURL = sectionURL + paginatePath + "/" + strconv.Itoa(pageNum) + "/"
-		}
+		pageURL := listingPageURL(sectionURL, paginatePath, pageNum)
 
 		paginator := buildPaginator(sectionURL, paginatePath, pageNum, totalPages, paginatePages[start:end])
 
@@ -171,7 +143,7 @@ func renderSectionPages(set templates.Set, cfg config.SiteConfig, theme Theme, i
 	}
 
 	// Generate page/1/ redirect to canonical section URL
-	pageOneURL := sectionURL + paginatePath + "/1/"
+	pageOneURL := numberedPageURL(sectionURL, paginatePath, 1)
 	canonicalSectionURL := route.CanonicalURL(cfg.BaseURL, sectionURL)
 	pages = append(pages, Page{
 		URL:          pageOneURL,
@@ -329,9 +301,6 @@ func renderTaxonomyPages(set templates.Set, cfg config.SiteConfig, theme Theme, 
 
 		perPage := collection.PaginateBy
 		paginatePath := collection.PaginatePath
-		if paginatePath == "" {
-			paginatePath = "page"
-		}
 
 		for _, term := range collection.Terms {
 			if perPage <= 0 {
@@ -365,14 +334,11 @@ func renderTaxonomyPages(set templates.Set, cfg config.SiteConfig, theme Theme, 
 				continue
 			}
 
-			totalPages := max(1, (len(term.Items)+perPage-1)/perPage)
+			totalPages := pageCount(len(term.Items), perPage)
 			for pageNum := 1; pageNum <= totalPages; pageNum++ {
 				start := (pageNum - 1) * perPage
 				end := min(start+perPage, len(term.Items))
-				pageURL := term.URL
-				if pageNum > 1 {
-					pageURL = term.URL + paginatePath + "/" + strconv.Itoa(pageNum) + "/"
-				}
+				pageURL := listingPageURL(term.URL, paginatePath, pageNum)
 
 				paginator := buildPaginator(term.URL, paginatePath, pageNum, totalPages, term.Items[start:end])
 
@@ -407,7 +373,7 @@ func renderTaxonomyPages(set templates.Set, cfg config.SiteConfig, theme Theme, 
 			}
 
 			// Generate page/1/ redirect to canonical term URL
-			pageOneURL := term.URL + paginatePath + "/1/"
+			pageOneURL := numberedPageURL(term.URL, paginatePath, 1)
 			pages = append(pages, Page{
 				URL:          pageOneURL,
 				CanonicalURL: term.CanonicalURL,

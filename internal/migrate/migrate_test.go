@@ -2,36 +2,71 @@ package migrate
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/MohamedElashri/nida/internal/assets"
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/content"
+	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/site"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden migration output in testdata")
 
-// checkSite builds a migrated site in memory, like the CLI's check hook.
+// checkSite renders the fixtures and validates their file claims with Sass deferred.
 func checkSite(root string) error {
-	cfg, _, err := config.Load(config.Options{SiteRoot: root})
+	_, err := planSite(context.Background(), root, true)
+	return err
+}
+
+func planSite(ctx context.Context, root string, checkAllContent bool) (*output.Plan, error) {
+	cfg, cfgPath, err := config.Load(config.Options{SiteRoot: root})
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("%w: %w", ErrNonTemplateCheck, err)
 	}
-	cfg.Diagnostics.Enabled = true
-	cfg.Drafts, cfg.Future = true, true
+	cfg.Diagnostics.Enabled = checkAllContent
+	cfg.Drafts, cfg.Future = checkAllContent, checkAllContent
 	state, err := site.Load(root, cfg)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("%w: %w", ErrNonTemplateCheck, err)
 	}
-	_, err = render.RenderSite(root, cfg, state)
-	return err
+	pages, err := render.RenderSite(root, cfg, state)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := output.CheckPlan(root, cfg, cfgPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNonTemplateCheck, err)
+	}
+	if err := plan.AddPages(ctx, pages); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNonTemplateCheck, err)
+	}
+	opts := pipeline.EmitOptions{Context: ctx, PlanOnly: true, DeferSass: true}
+	if _, err := pipeline.EmitStatic(root, cfg, plan.Emit, opts); err != nil && !errors.Is(err, pipeline.ErrSassDeferred) {
+		return nil, fmt.Errorf("%w: %w", ErrNonTemplateCheck, err)
+	}
+	var bundles []assets.BundlePage
+	for _, page := range state.Index.AllPages {
+		if page.IsBundle && len(page.Resources) > 0 {
+			bundles = append(bundles, assets.BundlePage{URL: page.OutputRoute(), BundleDir: page.BundleDir, Resources: page.Resources})
+		}
+	}
+	if err := assets.EmitBundles(root, cfg, bundles, plan.Emit, opts); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNonTemplateCheck, err)
+	}
+	return plan, nil
 }
 
 // writeTree creates files under root from a path-to-content map.
@@ -94,12 +129,10 @@ func runGolden(t *testing.T, from string) *Result {
 	}
 	want := readTree(t, wantDir)
 	for name, body := range want {
-		if got[name] != body {
-			if _, ok := got[name]; !ok {
-				t.Errorf("missing %s", name)
-			} else {
-				t.Errorf("%s differs:\n--- got\n%s\n--- want\n%s", name, got[name], body)
-			}
+		if actual, ok := got[name]; !ok {
+			t.Errorf("missing %s", name)
+		} else if actual != body {
+			t.Errorf("%s differs:\n--- got\n%s\n--- want\n%s", name, actual, body)
 		}
 	}
 	for name := range got {
@@ -149,7 +182,7 @@ func TestRunNeverWritesToSource(t *testing.T) {
 		t.Fatalf("source file count changed: %d -> %d", len(before), len(after))
 	}
 	for name, body := range before {
-		if after[name] != body {
+		if actual, ok := after[name]; !ok || actual != body {
 			t.Errorf("source file %s changed", name)
 		}
 	}
@@ -205,9 +238,9 @@ func TestDetect(t *testing.T) {
 	}
 }
 
-// urlSite is a Zola site whose page URLs the test controls through the
-// old-URL predictions.
-func urlPlan(t *testing.T, mode string, oldURLs map[string]string) (map[string]string, *Report) {
+// urlPlan creates a site whose old URLs the test controls and checks the
+// routes and static output claims after applying the migration.
+func urlPlan(t *testing.T, mode string, oldURLs, staticFiles map[string]string) (map[string]string, *Report) {
 	t.Helper()
 	root := t.TempDir()
 	report := &Report{}
@@ -220,6 +253,15 @@ func urlPlan(t *testing.T, mode string, oldURLs map[string]string) (map[string]s
 		_ = doc.Set("title", name)
 		p.Page("content/posts/"+name+".md", doc, name+".md", oldURLs[name])
 	}
+	for name, body := range staticFiles {
+		p.Write(name, []byte(body), "")
+	}
+	files, _ := runURLFixture(t, p, mode)
+	return files, report
+}
+
+func runURLFixture(t *testing.T, p *Plan, mode string) (map[string]string, *output.Plan) {
+	t.Helper()
 	if err := finishPlan(p); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +272,18 @@ func urlPlan(t *testing.T, mode string, oldURLs map[string]string) (map[string]s
 	if err := fixURLs(p, dest, mode); err != nil {
 		t.Fatal(err)
 	}
-	return readTree(t, dest), report
+	starter, err := starterTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTemplates(dest, starter); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planSite(t.Context(), dest, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return readTree(t, dest), plan
 }
 
 func mapKeys(m map[string]string) func(func(string) bool) {
@@ -249,7 +302,7 @@ func TestFixURLsKeepsOldURLs(t *testing.T) {
 		"moved":   "/2024/05/01/moved.html",
 		"encoded": "https://old.example/blog/caf%C3%A9/?utm=x#top",
 		"legacy":  "/legacy/page/index.html",
-	})
+	}, nil)
 	if report.URLsKept != 1 || report.URLsMoved != 3 {
 		t.Errorf("kept=%d moved=%d, notes=%v", report.URLsKept, report.URLsMoved, report.Notes)
 	}
@@ -268,7 +321,7 @@ func TestFixURLsKeepsOldURLs(t *testing.T) {
 }
 
 func TestFixURLsRedirectMode(t *testing.T) {
-	files, _ := urlPlan(t, RedirectURLs, map[string]string{"moved": "/old/moved/"})
+	files, _ := urlPlan(t, RedirectURLs, map[string]string{"moved": "/old/moved/"}, nil)
 	if !strings.Contains(files["content/posts/moved.md"], `aliases = ["/old/moved/"]`) {
 		t.Errorf("want an alias:\n%s", files["content/posts/moved.md"])
 	}
@@ -278,7 +331,7 @@ func TestFixURLsReportsCollisions(t *testing.T) {
 	files, report := urlPlan(t, KeepURLs, map[string]string{
 		"a": "/posts/b/", // b's new URL
 		"b": "/posts/b/",
-	})
+	}, nil)
 	if strings.Contains(files["content/posts/a.md"], "path") {
 		t.Error("a page must not take another page's URL")
 	}
@@ -360,7 +413,8 @@ func TestConfigBytesLoadInNida(t *testing.T) {
 func TestDetectEveryFixture(t *testing.T) {
 	for _, src := range Sources {
 		root := filepath.Join("testdata", src.Name(), "site")
-		if _, err := os.Stat(root); err != nil {
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			t.Errorf("%s fixture directory unavailable: %v", src.Name(), err)
 			continue
 		}
 		got, err := pickSource(root, "auto")
@@ -430,8 +484,38 @@ func TestPlanRefusesPathsOutsideBothSites(t *testing.T) {
 	}
 }
 
+func TestPlanKeepsFirstClaimOnPortablePathCollisions(t *testing.T) {
+	report := &Report{}
+	p := newPlan(t.TempDir(), report)
+	p.Write("static/Photos/cover.png", []byte("first"), "first.png")
+	p.Write("static/Photos/Cover.png", []byte("second"), "second.png")
+	p.Write("static/photos/Thumbs/bad.png", []byte("bad"), "bad.png")
+	p.Write("static/Photos/Thumbs/good.png", []byte("good"), "good.png")
+	p.Write("static/Photos/cover.png/nested.png", []byte("nested"), "nested.png")
+	dest := t.TempDir()
+	if err := p.apply(dest); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"static/Photos/cover.png":       "first",
+		"static/Photos/Thumbs/good.png": "good",
+	}
+	if got := readTree(t, dest); !maps.Equal(got, want) {
+		t.Errorf("migrated files = %v, want %v", got, want)
+	}
+	var skipped []string
+	for _, note := range report.Notes {
+		if note.Severity == Manual {
+			skipped = append(skipped, note.File)
+		}
+	}
+	if want := []string{"second.png", "bad.png", "nested.png"}; !slices.Equal(skipped, want) {
+		t.Errorf("skipped sources = %v, want %v", skipped, want)
+	}
+}
+
 func TestFixURLsRespectsGeneratedFiles(t *testing.T) {
-	files, report := urlPlan(t, KeepURLs, map[string]string{"map": "/sitemap.xml", "feed": "/feed.xml"})
+	files, report := urlPlan(t, KeepURLs, map[string]string{"map": "/sitemap.xml", "feed": "/feed.xml"}, nil)
 	for _, name := range []string{"content/posts/map.md", "content/posts/feed.md"} {
 		if strings.Contains(files[name], "path") {
 			t.Errorf("%s must not take a generated file's URL:\n%s", name, files[name])
@@ -443,9 +527,169 @@ func TestFixURLsRespectsGeneratedFiles(t *testing.T) {
 }
 
 func TestFixURLsLetsPagesSwapURLs(t *testing.T) {
-	files, report := urlPlan(t, KeepURLs, map[string]string{"a": "/posts/b/", "b": "/posts/a/"})
+	files, report := urlPlan(t, KeepURLs, map[string]string{"a": "/posts/b/", "b": "/posts/a/"}, nil)
 	if !strings.Contains(files["content/posts/a.md"], `path = "/posts/b/"`) || !strings.Contains(files["content/posts/b.md"], `path = "/posts/a/"`) {
 		t.Errorf("pages should trade URLs:\n%s\n%s\n%v", files["content/posts/a.md"], files["content/posts/b.md"], report.Notes)
+	}
+}
+
+func TestFixURLsKeepsDefaultsWhenMoveChainIsBlocked(t *testing.T) {
+	files, report := urlPlan(t, KeepURLs, map[string]string{
+		"a": "/posts/b/",
+		"b": "/posts/c/",
+		"c": "/occupied/",
+		"d": "/legacy/d/",
+		"e": "/legacy/d/",
+	}, map[string]string{"static/occupied/index.html": "Static page"})
+	for _, title := range []string{"a", "b", "c", "e"} {
+		if body := files["content/posts/"+title+".md"]; strings.Contains(body, "path =") {
+			t.Errorf("blocked page %s should keep its default route:\n%s", title, body)
+		}
+	}
+	if !strings.Contains(files["content/posts/d.md"], `path = "/legacy/d/"`) || report.URLsMoved != 1 || report.Count(Manual) != 4 {
+		t.Fatalf("expected the first independent move and four conflict notes, got %+v", report)
+	}
+}
+
+func TestFixURLsRejectsCollisionsBetweenPlannedOutputs(t *testing.T) {
+	for _, mode := range []string{KeepURLs, RedirectURLs} {
+		t.Run(mode, func(t *testing.T) {
+			files, report := urlPlan(t, mode, map[string]string{
+				"a": "/legacy/Guide/",
+				"b": "/legacy/guide/",
+				"c": "/posts/B/",
+				"d": "/article.html",
+				"e": "/article.html/detail/",
+				"f": "/legacy/guide/",
+			}, nil)
+			for name, want := range map[string]string{"a": "/legacy/Guide/", "d": "/article.html"} {
+				if body := files["content/posts/"+name+".md"]; !strings.Contains(body, want) {
+					t.Errorf("page %s lost its old URL %q:\n%s", name, want, body)
+				}
+			}
+			for _, name := range []string{"b", "c", "e", "f"} {
+				if body := files["content/posts/"+name+".md"]; strings.Contains(body, "path =") || strings.Contains(body, "aliases =") {
+					t.Errorf("page %s should keep its default route:\n%s", name, body)
+				}
+			}
+			if report.URLsMoved != 2 || report.Count(Manual) != 4 {
+				t.Fatalf("expected two preserved URLs and four conflicts, got %+v", report)
+			}
+			for _, note := range report.Notes {
+				if note.Severity == Manual && !strings.Contains(note.Message, "conflicts with the site's output") {
+					t.Errorf("expected an output conflict diagnostic, got %q", note.Message)
+				}
+			}
+		})
+	}
+}
+
+func TestFixURLsRetriesAPathFreedByRollback(t *testing.T) {
+	files, report := urlPlan(t, KeepURLs, map[string]string{
+		"a":      "/posts/C/",
+		"anchor": "/legacy/Guide/",
+		"b":      "/posts/c/details/",
+		"c":      "/legacy/guide/",
+		"d":      "/posts/b/",
+	}, nil)
+	if got := files["content/posts/b.md"]; !strings.Contains(got, `path = "/posts/c/details/"`) {
+		t.Fatalf("expected the available old URL to be restored:\n%s", got)
+	}
+	if got := files["content/posts/d.md"]; !strings.Contains(got, `path = "/posts/b/"`) {
+		t.Fatalf("expected the default URL freed by the retried move:\n%s", got)
+	}
+	if report.URLsMoved != 3 || report.Count(Manual) != 2 {
+		t.Fatalf("expected three preserved routes and two actual conflicts, got %+v", report)
+	}
+}
+
+func TestFixURLsRetriesSwapAfterConflictingMoveRollsBack(t *testing.T) {
+	files, report := urlPlan(t, KeepURLs, map[string]string{
+		"a": "/posts/C/",
+		"b": "/posts/c/",
+		"c": "/posts/b/",
+	}, nil)
+	if got := files["content/posts/a.md"]; strings.Contains(got, "path =") {
+		t.Errorf("the case-conflicting move must keep its default route:\n%s", got)
+	}
+	if !strings.Contains(files["content/posts/b.md"], `path = "/posts/c/"`) ||
+		!strings.Contains(files["content/posts/c.md"], `path = "/posts/b/"`) {
+		t.Errorf("pages must be allowed to trade URLs after rollback:\n%s\n%s", files["content/posts/b.md"], files["content/posts/c.md"])
+	}
+	if report.URLsMoved != 2 || report.Count(Manual) != 1 {
+		t.Fatalf("expected the swap and one output conflict, got %+v", report)
+	}
+}
+
+func TestFixURLsReservesGeneratedListingOutputs(t *testing.T) {
+	for _, mode := range []string{KeepURLs, RedirectURLs} {
+		t.Run(mode, func(t *testing.T) {
+			report := &Report{}
+			p := newPlan(t.TempDir(), report)
+			p.Config.Set("base_url", "https://example.com/")
+			p.Config.Set("title", "Test")
+			p.Config.Table("sections").Set("paginate_by", 1)
+			p.Config.Table("sections").Set("paginate_path", "p")
+			p.Config.Taxonomy("tags").Set("render", true)
+			p.Config.Taxonomy("tags").Set("paginate_by", 1)
+			p.Config.Taxonomy("tags").Set("paginate_path", "q")
+			oldURLs := map[string]string{
+				"missing":          "/404.html",
+				"case-variant":     "/404.HTML",
+				"file-as-parent":   "/404.html/detail/",
+				"section-first":    "/posts/p/1/",
+				"section-next":     "/posts/p/2/",
+				"taxonomy-first":   "/tags/go/q/1/",
+				"taxonomy-next":    "/tags/go/q/2/",
+				"alias-file-route": "/mirror/",
+			}
+			for _, name := range slices.Sorted(maps.Keys(oldURLs)) {
+				doc := NewDocument(TOML, "body\n")
+				_ = doc.Set("title", name)
+				_ = doc.Set("tags", []string{"go"})
+				if name == "missing" {
+					_ = doc.Set("aliases", []string{"/mirror/index.html"})
+				}
+				p.Page("content/posts/"+name+".md", doc, name+".md", oldURLs[name])
+			}
+			_, plan := runURLFixture(t, p, mode)
+			for _, claim := range []string{"404.html", "posts/p/1/index.html", "posts/p/2/index.html", "tags/go/q/1/index.html", "tags/go/q/2/index.html", "mirror/index.html"} {
+				if !plan.HasFile(claim) {
+					t.Errorf("the rendered site did not claim %s", claim)
+				}
+			}
+			for name := range oldURLs {
+				if !plan.HasFile("posts/" + name + "/index.html") {
+					t.Errorf("page %s lost its default output path", name)
+				}
+			}
+			if report.URLsMoved != 0 || report.Count(Manual) != len(oldURLs) {
+				t.Fatalf("expected a conflict note for each old URL, got %+v", report)
+			}
+		})
+	}
+}
+
+func TestServedURLsKeepsSectionsWhenIndexFails(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	pages := []content.Page{
+		{RelativePath: "posts/a.md", SectionPath: "posts", Slug: "same"},
+		{RelativePath: "posts/b.md", SectionPath: "posts", Slug: "same"},
+	}
+	sections := []content.Section{{RelativePath: "posts/_index.md", SectionPath: "posts"}}
+	if _, _, err := site.BuildIndex(pages, sections, cfg); err == nil {
+		t.Fatal("expected the fixture to have conflicting page routes")
+	}
+	lookup := site.BuildPathLookup(pages, sections, cfg)
+	taken, plan, err := servedURLs(t.TempDir(), cfg, pages, sections, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taken["/posts/"] == "" {
+		t.Fatal("lost the section's canonical URL")
+	}
+	if err := plan.CheckPageClaim("/Posts/"); err == nil {
+		t.Fatal("an alternative spelling of the section path was left unclaimed")
 	}
 }
 
@@ -521,6 +765,26 @@ func TestSymlinkedDirectoriesStayOut(t *testing.T) {
 	}
 	if _, err := Run(Options{Source: empty, Dest: parentLink, From: "zola", DryRun: true}); err == nil {
 		t.Error("a destination linked to the source's parent must be refused")
+	}
+}
+
+func TestMigrationAcceptsLinkedSourceRoot(t *testing.T) {
+	src := t.TempDir()
+	writeTree(t, src, map[string]string{
+		"_config.yml": "url: https://example.com\n",
+		"index.md":    "---\ntitle: Home\n---\n\nWelcome.\n",
+		"a.txt":       "asset",
+	})
+	link := filepath.Join(t.TempDir(), "site")
+	if err := os.Symlink(src, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	dest := filepath.Join(t.TempDir(), "out")
+	if _, err := Run(Options{Source: link, Dest: dest, From: "jekyll"}); err != nil {
+		t.Fatal(err)
+	}
+	if asset, err := os.ReadFile(filepath.Join(dest, "static", "a.txt")); err != nil || string(asset) != "asset" {
+		t.Fatalf("read migrated asset: %q, %v", asset, err)
 	}
 }
 

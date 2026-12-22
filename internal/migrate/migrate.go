@@ -126,12 +126,9 @@ func Run(opts Options) (*Result, error) {
 	}
 	report := &Report{Source: opts.Source, From: src.Title(), Dest: opts.Dest}
 	plan := newPlan(root, report)
+	plan.realRoot = realRoot
 	if within(realRoot, realDest) {
-		plan.skip = append(plan.skip, dest, realDest)
-		// The walk builds paths from root, which may itself be a symlink.
-		if rel, err := filepath.Rel(realRoot, realDest); err == nil {
-			plan.skip = append(plan.skip, filepath.Join(root, rel))
-		}
+		plan.skip = append(plan.skip, realDest)
 	}
 	if err := src.Plan(plan); err != nil {
 		return nil, fmt.Errorf("read %s site: %w", src.Title(), err)

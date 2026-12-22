@@ -99,7 +99,7 @@ Before writing the report, `nida migrate` routes the new site with Nida's own ro
 
 - It first sets `[permalinks]` patterns that reproduce the old scheme, so most pages need no change. Jekyll's default `/:categories/:year/:month/:day/:title.html`, for example, becomes `/{year}/{month}/{day}/{slug}.html`. Nida writes patterns that end in a file name as that file.
 - A page that would still move gets a `path` with its old URL in its front matter. Pass `--urls redirect` to let pages move to Nida's URLs instead; the old URL then becomes an alias, which writes a redirect page.
-- A page whose old URL now belongs to another page keeps its new URL, and the clash is reported.
+- A page keeps its new URL if the old URL conflicts with another page, another redirect, or generated output such as pagination or `404.html`. The migration report records the conflict, including filename clashes that differ only by case.
 
 Some URLs cannot be reproduced. Examples are Pelican's `.html` tag pages and Jekyll's paginated `/page2/`. The report lists these, with redirect rules to add on your web host.
 

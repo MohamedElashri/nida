@@ -4,16 +4,16 @@ Migrated from Hugo by `nida migrate`.
 
 - Source: `testdata/hugo/site`
 - Pages: 9, sections: 5, files copied: 15
-- URLs: 7 unchanged, 2 kept with a path or alias
+- URLs: 7 unchanged, 1 kept with a path or alias
 - Templates: translated from Hugo
 - `nida check`: passed
 
 | Severity | Notes |
 | --- | --- |
-| Needs manual work | 4 |
+| Needs manual work | 5 |
 | Not supported by Nida | 8 |
 | Needs review | 21 |
-| Changed automatically | 26 |
+| Changed automatically | 25 |
 
 Work through the sections from the top. When `nida check` passes, compare the old and new `sitemap.xml` files to confirm every URL still exists.
 
@@ -22,6 +22,7 @@ Work through the sections from the top. When `nida check` passes, compare the ol
 These were left in place. `nida check` fails on most of them until they are fixed.
 
 - Archetype uses Hugo template features Nida's archetypes lack (they get `.Title`, `.Date`, `.Slug`, `.Section`, and `.Path`); it is kept in `_migration/original/` to rewrite. (`archetypes/posts.md`)
+- The old URL `/notes/plain/` conflicts with the site's output (output "notes/plain/index.html" from page "/notes/plain/" requires directory "notes", which conflicts with "Notes" required by page "/Notes/"), so this page moved to `/Notes/plain/`. (`content/Notes/plain.markdown`)
 - Content in `.org` format is not supported (Nida reads Markdown only); convert it to Markdown. The file is kept in `_migration/original/`. (`content/docs/guide.org`)
 - Shortcode `notice` has no Nida template yet, so it renders a placeholder box. Write `templates/shortcodes/notice.html`; the original is in `_migration/original/`. (`content/posts/first-post.md:16`)
 - Shortcode `gist` has no Nida template yet, so it renders a placeholder box. Write `templates/shortcodes/gist.html`; the original is in `_migration/original/`. (`content/posts/second.md:11`)
@@ -76,10 +77,8 @@ The migrator converted these. They are listed so you know what changed.
 - `params` became `[extra]`. Hugo lowercases param keys, and so does the migration: `.Site.Params.fooBar` is `.Config.Extra.foobar`. (`config.toml`)
 - Hugo permalinks became `[permalinks]` patterns for each section directory. (`config.toml`)
 - Renamed to `content/Notes/plain.md`: Nida reads Markdown from `.md` files and has one language. (`content/Notes/plain.markdown`)
-- Set `path` so the page keeps its old URL. (2 places)
-  - `content/Notes/plain.markdown`
-  - `content/docs/intro.md`
 - Renamed to `content/about.md`: Nida reads Markdown from `.md` files and has one language. (`content/about.en.md`)
+- Set `path` so the page keeps its old URL. (`content/docs/intro.md`)
 - Rewrote `date` dates in RFC 3339 form, which Nida reads. (`content/posts/2024/nested.md`)
 - Set `slug` to the one Hugo used in the URL, which Nida would derive differently. (2 places)
   - `content/posts/My_Draft.md`

@@ -50,7 +50,7 @@ type Source interface {
 
 If two files claim the same destination, the first is kept and the second is reported. The report also records destinations outside the new site and rejected source paths. `Run` writes to a temporary directory, then publishes it to DEST after writing the report. An interrupted or failed write leaves existing destination files in place.
 
-`Walk` excludes version control directories, a destination nested within the source, and common tooling directories at the site root. It reports skipped nested dependency, cache, or hidden directories and any symlink entries.
+`Walk` excludes version control directories, a destination nested within the source, and common tooling directories at the site root. It reports skipped nested dependency, cache, or hidden directories, symlink entries, and files such as named pipes that it cannot migrate as regular files.
 
 ## Editing content
 
@@ -80,20 +80,24 @@ If two files claim the same destination, the first is kept and the second is rep
 - **Mismatch, default `--urls keep`:** the page gets a `path` set to its old URL.
 - **Mismatch, `--urls redirect`:** the old URL is added to `aliases`.
 
-A fix never takes a URL that something else serves: another page, a section, a taxonomy page, an alias, a feed, the sitemap, `robots.txt`, the search index, or a static file. A collision is reported instead. Pages that move back to their old URLs free the ones Nida gave them first, so two pages can trade URLs. The pass also reports page bundles whose resources would overwrite each other, which can happen when pages are written as files such as `/posts/a.html` and `/posts/b.html`. Old URLs are cleaned before comparison: the scheme and host are dropped, percent escapes are decoded, and a trailing `index.html` becomes its directory. Sources should still emit `[permalinks]` patterns that reproduce the old scheme, so only exceptions need a `path`.
+The URL pass reserves other pages, sections, enabled taxonomy listings, existing aliases, feeds, `404.html`, the sitemap, `robots.txt`, the search index, and pipeline output such as compiled stylesheet paths. The asset pipeline plans those paths with Sass deferred. Section and taxonomy reservations include their generated pagination routes and page-one redirects. Both the translated and starter layouts provide taxonomy templates.
+
+Migration checks proposed routes against the output filenames, including conflicts caused by case, Unicode normalization, and files that would need to become directories. Pages that move back to their old URLs free the ones Nida gave them first, so two pages can trade URLs. When a tentative claim falls back to its default path, Nida retries dependent moves together. Bundle resources that would overwrite one another are flagged in the report. This can happen when pages are written as files such as `/posts/a.html` and `/posts/b.html`.
+
+The URL pass drops the scheme, host, query, and fragment, decodes percent escapes, and converts a trailing `index.html` to its directory. Sources should still emit `[permalinks]` patterns that reproduce the old scheme, so only exceptions need a `path`.
 
 `chooseTemplates` tries translated templates first. A layout rendering failure selects the starter templates and preserves the translations in `_migration/translated-templates/`. Incomplete Sass checks and validation failures outside the layouts are reported without discarding the translated templates. The CLI supplies the check callback.
 
 ## Testing a source
 
-Each source has a fixture site in `internal/migrate/testdata/<name>/site/` and its expected output in `testdata/<name>/want/`. `runGolden` migrates the fixture, checks that the result builds, and compares every file:
+Each source has a fixture site in `internal/migrate/testdata/<name>/site/` and its expected output in `testdata/<name>/want/`. `runGolden` migrates the fixture, renders it, checks the page and asset output paths with Sass deferred, and compares every migrated file.
 
 ```bash
 go test ./internal/migrate -run Golden
 go test ./internal/migrate -run ZolaGolden -update   # accept new output
 ```
 
-Read the diff before accepting it. The golden files define correct behavior, not just current behavior. Add each new edge case to the fixture rather than to a separate test site, so every case is also checked to build.
+Review the diff to confirm the new output matches the intended behavior. Add new source cases to the fixture so they also exercise rendering and output path validation.
 
 ## Adding a source
 
