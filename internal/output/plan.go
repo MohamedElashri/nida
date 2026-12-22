@@ -78,11 +78,11 @@ func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan
 		}
 	}
 	plan := NewPlan(nil)
-	return plan, plan.addPublicationMarker(root, cfg)
+	return plan, plan.addPublicationMarker(PreviewMarker(root, cfg))
 }
 
-func (p *Plan) addPublicationMarker(siteRoot string, cfg config.SiteConfig) error {
-	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(PreviewMarker(siteRoot, cfg)))
+func (p *Plan) addPublicationMarker(marker string) error {
+	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(marker))
 }
 
 // AddPages claims paths in render order so later producers cannot overwrite them.

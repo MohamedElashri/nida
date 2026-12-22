@@ -49,6 +49,7 @@ type commandOptions struct {
 	buildContext      context.Context
 	imageCache        *pipeline.ImageVariantCache
 	markdownCache     *markdown.PageCache
+	onPreviewPublish  func(string)
 }
 
 func (opts commandOptions) emitOptions() pipeline.EmitOptions {
@@ -430,6 +431,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer, opts commandOptions) i
 			return err
 		}
 		instance = started
+		opts.onPreviewPublish = started.Reload
 		_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), result.path, cfg.Drafts, cfg.Server.Host, cfg.Server.Port, stdoutColors.highlight(instance.Address))
 		return nil
 	}
@@ -440,7 +442,6 @@ func serve(ctx context.Context, stdout, stderr io.Writer, opts commandOptions) i
 		if instance == nil {
 			return listen(current)
 		}
-		instance.Reload(output.PreviewMarker(absSiteRoot, current.cfg))
 		_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(next.state.Index.AllPages), len(next.state.Index.RouteRegistry), len(next.pages))
 		return nil
 	}

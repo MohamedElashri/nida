@@ -169,7 +169,7 @@ func publishSite(command commandOptions, cfg config.SiteConfig, configPath strin
 		opts.ImageCache = &pipeline.ImageVariantCache{}
 	}
 	var result buildResult
-	err := output.Publish(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
+	err := output.PublishWithNotification(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
 		var journal *os.Root
 		if cfg.Pipeline.Images.Enabled {
 			state, err := safepath.Join(siteRoot, filepath.Dir(stage))
@@ -217,7 +217,7 @@ func publishSite(command commandOptions, cfg config.SiteConfig, configPath strin
 			return opts.Context.Err()
 		}
 		return nil
-	})
+	}, command.onPreviewPublish)
 	if errors.Is(err, pipeline.ErrSassDeferred) {
 		err = errSassOptIn
 	}

@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"golang.org/x/net/html"
 )
@@ -43,38 +44,53 @@ func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveRel
 	}
 
 	fileHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Read the generation before opening the output. A publication that
-		// races with this request may schedule one extra reload, but a page
-		// from the previous tree cannot claim to be from the new generation.
-		var generation string
-		if injectLiveReload && reloader != nil {
-			generation = reloader.currentGeneration()
+		unlock, err := output.LockPreviewSnapshot(r.Context(), siteRoot, absOutputDir)
+		if err != nil {
+			http.Error(w, "Preview output is unavailable", http.StatusServiceUnavailable)
+			return
 		}
-		output, err := safepath.OpenDirectory(siteRoot, absOutputDir)
+		var root *os.Root
+		release := sync.OnceFunc(func() {
+			if root != nil {
+				_ = root.Close()
+			}
+			unlock()
+		})
+		defer release()
+
+		root, err = safepath.OpenDirectory(siteRoot, absOutputDir)
 		if os.IsNotExist(err) {
+			release()
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
+			release()
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		defer func() { _ = output.Close() }()
-		if publicationMarker != nil && !matchesPublication(output, publicationMarker.Load()) {
+		if publicationMarker != nil && !matchesPublication(root, publicationMarker.Load()) {
+			release()
 			http.Error(w, "Preview output does not match the current build settings", http.StatusServiceUnavailable)
 			return
 		}
-		var files http.FileSystem = noSymlinkFS{root: output}
+		var files http.FileSystem = noSymlinkFS{root: root}
 		if injectLiveReload {
+			// Read the generation while the selected tree is still locked.
+			var generation string
+			if reloader != nil {
+				generation = reloader.currentGeneration()
+			}
 			files = liveReloadFS{FileSystem: files, basePath: basePath, generation: generation, header: w.Header()}
 		}
 		response := &previewResponse{
 			ResponseWriter: w,
 			custom404:      r.URL.Path != "/404.html",
+			release:        release,
 		}
 		http.FileServer(files).ServeHTTP(response, r)
 		if response.status == http.StatusNotFound && response.custom404 &&
-			serveNotFound(w, r, files) {
+			serveNotFound(response, r, files) {
 			return
 		}
 		response.finish()
@@ -300,12 +316,13 @@ func (i *Instance) Reload(publicationMarker string) {
 }
 
 // previewResponse delays 404s while the handler looks for a custom page.
-// Every other response streams directly.
+// Once the file is open, it releases the snapshot before writing to the client.
 type previewResponse struct {
 	http.ResponseWriter
 	custom404 bool
 	status    int
 	buffer    *bytes.Buffer
+	release   func()
 }
 
 func (w *previewResponse) WriteHeader(status int) {
@@ -317,7 +334,7 @@ func (w *previewResponse) WriteHeader(status int) {
 		w.buffer = &bytes.Buffer{}
 		return
 	}
-	w.ResponseWriter.WriteHeader(status)
+	w.commit(status)
 }
 
 func (w *previewResponse) Write(body []byte) (int, error) {
@@ -334,11 +351,18 @@ func (w *previewResponse) finish() {
 	if w.buffer == nil {
 		return
 	}
-	w.ResponseWriter.WriteHeader(w.status)
+	w.commit(w.status)
 	_, _ = w.buffer.WriteTo(w.ResponseWriter)
 }
 
-func serveNotFound(w http.ResponseWriter, r *http.Request, files http.FileSystem) bool {
+func (w *previewResponse) commit(status int) {
+	if w.release != nil {
+		w.release()
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func serveNotFound(w *previewResponse, r *http.Request, files http.FileSystem) bool {
 	file, err := files.Open("/404.html")
 	if err != nil {
 		return false
@@ -354,9 +378,9 @@ func serveNotFound(w http.ResponseWriter, r *http.Request, files http.FileSystem
 	header.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	header.Set("Content-Type", "text/html; charset=utf-8")
 	header.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusNotFound)
+	w.commit(http.StatusNotFound)
 	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, file)
+		_, _ = io.Copy(w.ResponseWriter, file)
 	}
 	return true
 }

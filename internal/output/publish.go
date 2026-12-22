@@ -23,6 +23,12 @@ var ErrPublicationBusy = errors.New("another build is publishing")
 // serializes overlap checks, and the journal lock serializes publishers that
 // share the same target. The OS releases both locks on exit.
 func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate func(*Plan, string) error) error {
+	return PublishWithNotification(siteRoot, cfg, configPath, generate, nil)
+}
+
+// PublishWithNotification reports the new marker after promotion and before
+// preview readers can open the new tree. notify must not wait on a reader.
+func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath string, generate func(*Plan, string) error, notify func(string)) error {
 	absRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return err
@@ -69,9 +75,22 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	if err := claimPublicationState(root, state); err != nil {
 		return err
 	}
+	journal, err := safepath.OpenDirectoryAt(root, state)
+	if err != nil {
+		return err
+	}
+	snapshot, lockErr := openSnapshotLock(journal)
+	if err := errors.Join(lockErr, journal.Close()); err != nil {
+		return err
+	}
+	defer func() { _ = snapshot.Close() }()
+
 	previous := filepath.Join(state, "previous")
 	next := filepath.Join(state, "next")
-	if err := recoverPublication(root, out, previous); err != nil {
+	if err := snapshot.Lock(); err != nil {
+		return fmt.Errorf("lock output snapshot %q for recovery: %w", target, err)
+	}
+	if err := errors.Join(recoverPublication(root, out, previous), snapshot.Unlock()); err != nil {
 		return err
 	}
 	if err := root.RemoveAll(next); err != nil {
@@ -86,7 +105,8 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 		return err
 	}
 	plan := NewPlan(stage)
-	buildErr := plan.addPublicationMarker(absRoot, cfg)
+	marker := PreviewMarker(absRoot, cfg)
+	buildErr := plan.addPublicationMarker(marker)
 	if buildErr == nil {
 		buildErr = generate(plan, next)
 	}
@@ -100,6 +120,9 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	if err := inspectPublicationTree(absRoot, target, target, nil); err != nil {
 		return err
 	}
+	if err := snapshot.Lock(); err != nil {
+		return fmt.Errorf("lock output snapshot %q for promotion: %w", target, err)
+	}
 	hadPrevious, err := directoryExists(root, out)
 	if err != nil {
 		return err
@@ -111,6 +134,9 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 	}
 	if err := root.Rename(next, out); err != nil {
 		return errors.Join(fmt.Errorf("publish output: %w", err), recoverPublication(root, out, previous))
+	}
+	if notify != nil {
+		notify(marker)
 	}
 	// Publication has committed. An old tree that is still in use can be
 	// cleaned up by the next build when no readers have it open.
