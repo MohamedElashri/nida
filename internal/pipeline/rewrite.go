@@ -62,7 +62,7 @@ func lookupManifest(manifest Manifest, value string, site, base *url.URL) (strin
 		return "", false
 	}
 	relative, err := url.Parse(ref)
-	if err != nil || relative.Path == "" {
+	if err != nil || relative.Path == "" || strings.HasSuffix(relative.Path, "/") {
 		return "", false
 	}
 	target, ok := htmlrefs.OutputPath(site, base.ResolveReference(relative))
@@ -75,5 +75,23 @@ func lookupManifest(manifest Manifest, value string, site, base *url.URL) (strin
 	}
 	// Hashed files live next to their originals, so keep the reference's
 	// directory syntax and escape only the substituted filename.
-	return ref[:strings.LastIndex(ref, "/")+1] + url.PathEscape(path.Base(mapped)) + suffix, true
+	return ref[:urlFilenameStart(ref)] + escapeURLFilename(path.Base(mapped)) + suffix, true
+}
+
+// urlFilenameStart finds the filename boundary in the original spelling, so
+// an encoded directory separator survives substitution.
+func urlFilenameStart(ref string) int {
+	start := strings.LastIndexByte(ref, '/') + 1
+	for _, slash := range []string{"%2f", "%2F"} {
+		if i := strings.LastIndex(ref, slash); i >= 0 {
+			start = max(start, i+len(slash))
+		}
+	}
+	return start
+}
+
+func escapeURLFilename(name string) string {
+	// An unescaped colon in the first component of a relative reference
+	// would make browsers treat the filename as a URL scheme.
+	return strings.ReplaceAll(url.PathEscape(name), ":", "%3A")
 }

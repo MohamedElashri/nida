@@ -60,14 +60,15 @@ func pathsOverlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
 }
 
-func pagePath(outputDir, route string) (string, error) {
+// PagePath returns the file path a rendered page claims relative to the output root.
+func PagePath(route string) (string, error) {
 	if route == "" || !strings.HasPrefix(route, "/") {
 		return "", fmt.Errorf("route must start with /")
 	}
 
 	trimmed := strings.TrimPrefix(route, "/")
 	if trimmed == "" {
-		return filepath.Join(outputDir, "index.html"), nil
+		return "index.html", nil
 	}
 
 	clean := filepath.Clean(trimmed)
@@ -76,7 +77,7 @@ func pagePath(outputDir, route string) (string, error) {
 	}
 
 	if strings.HasSuffix(route, "/") {
-		return filepath.Join(outputDir, filepath.FromSlash(clean), "index.html"), nil
+		return filepath.Join(".", filepath.FromSlash(clean), "index.html"), nil
 	}
-	return filepath.Join(outputDir, filepath.FromSlash(clean)), nil
+	return filepath.Join(".", filepath.FromSlash(clean)), nil
 }

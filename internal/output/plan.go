@@ -97,7 +97,7 @@ func (p *Plan) AddPages(ctx context.Context, pages []render.Page) error {
 				return err
 			}
 		}
-		path, err := pagePath(".", page.URL)
+		path, err := PagePath(page.URL)
 		if err != nil {
 			return err
 		}
@@ -187,7 +187,7 @@ func (p *Plan) SignRelease(ctx context.Context, signer *release.Signer) (string,
 // CheckPageClaim checks a page route against the current output plan without
 // adding the page or changing ownership of its parent directories.
 func (p *Plan) CheckPageClaim(url string) error {
-	path, err := pagePath(".", url)
+	path, err := PagePath(url)
 	if err != nil {
 		return err
 	}

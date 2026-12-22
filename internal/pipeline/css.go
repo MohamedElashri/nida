@@ -89,8 +89,7 @@ func rewriteCSS(source string, references []cssReference, manifest Manifest) str
 				out.Grow(len(source))
 			}
 			out.WriteString(source[copied:ref.start])
-			// A colon in a bare relative filename must not turn it into a URL scheme.
-			out.WriteString(strings.ReplaceAll(url.PathEscape(path.Base(mapped)), ":", "%3A"))
+			out.WriteString(escapeURLFilename(path.Base(mapped)))
 			copied = ref.end
 		}
 	}
@@ -122,12 +121,7 @@ func cssReferences(source, sheet, basePath string) []cssReference {
 				continue
 			}
 		}
-		nameStart := strings.LastIndexByte(refPath, '/') + 1
-		for _, slash := range []string{"%2f", "%2F"} {
-			if i := strings.LastIndex(refPath, slash); i >= 0 {
-				nameStart = max(nameStart, i+len(slash))
-			}
-		}
+		nameStart := urlFilenameStart(refPath)
 		pathEnd := len(refPath)
 		if rawOffsets != nil {
 			nameStart, pathEnd = rawOffsets[nameStart], rawOffsets[pathEnd]

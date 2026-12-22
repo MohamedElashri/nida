@@ -103,6 +103,22 @@ func TestRewriteHTMLHandlesQuotedURLsAndPreservesRawText(t *testing.T) {
 	}
 }
 
+func TestRewriteHTMLKeepsEscapedAssetPathsLocal(t *testing.T) {
+	manifest := Manifest{
+		"gallery/sub/cover shot.svg": "gallery/sub/cover shot.12345678.svg",
+		"gallery/clock:face.svg":     "gallery/clock:face.12345678.svg",
+	}
+	source := `<base href="../../gallery/">` +
+		`<img src="sub%2fcover%20shot.svg?v=2#mark">` +
+		`<img src="clock%3Aface.svg" srcset="/docs%2Fgallery/sub%2Fcover%20shot.svg 2x">`
+	want := `<base href="../../gallery/">` +
+		`<img src="sub%2fcover%20shot.12345678.svg?v=2#mark">` +
+		`<img src="clock%3Aface.12345678.svg" srcset="/docs%2Fgallery/sub%2Fcover%20shot.12345678.svg 2x">`
+	if got := applyHTMLRewrite(source, manifest, "https://example.com/docs/", "articles/post/index.html"); got != want {
+		t.Fatalf("rewriteHTML() = %q, want %q", got, want)
+	}
+}
+
 func TestRewriteHTMLPreservesSrcsetDataURLsAndDelimiters(t *testing.T) {
 	manifest := Manifest{"photo.webp": "photo.12345678.webp"}
 	source := `<img srcset="data:image/gif;base64,abc 1x,  photo.webp 2x">`

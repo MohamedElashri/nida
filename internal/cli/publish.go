@@ -65,10 +65,6 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage stri
 			return err
 		}
 		filter = skippedVariantFilter{site: site, paths: skipped}
-		for i := range result.pages {
-			page := &result.pages[i]
-			page.Content = filter.rewrite(page.URL, page.Content, true)
-		}
 		fingerprint := rewrite
 		rewrite = func(path, source string) string {
 			filtered := filter.rewrite("/"+path, source, true)
@@ -102,7 +98,7 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage stri
 			return err
 		}
 	}
-	if err := checkPublishedImages(result, plan, manifest); err != nil {
+	if err := checkPublishedImages(result, plan, rewrite); err != nil {
 		return err
 	}
 	if deferred {
@@ -111,7 +107,7 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage stri
 	return nil
 }
 
-func checkPublishedImages(result buildResult, plan *output.Plan, manifest pipeline.Manifest) error {
+func checkPublishedImages(result buildResult, plan *output.Plan, rewrite func(path, source string) string) error {
 	if !result.cfg.Diagnostics.Enabled {
 		return nil
 	}
@@ -119,14 +115,21 @@ func checkPublishedImages(result buildResult, plan *output.Plan, manifest pipeli
 	if err != nil {
 		return err
 	}
-	hasFile := func(path string) bool { return publishedFileExists(plan, manifest, path) }
 	var issues []diagnostics.Issue
 	for _, page := range result.pages {
 		location, err := url.Parse(route.CanonicalURL(result.cfg.BaseURL, page.URL))
 		if err != nil {
 			return err
 		}
-		issues = append(issues, diagnostics.CheckImages(base, location, page.Content, hasFile, page.URL == render.NotFoundURL)...)
+		content := page.Content
+		if rewrite != nil {
+			pagePath, err := output.PagePath(page.URL)
+			if err != nil {
+				return err
+			}
+			content = rewrite(filepath.ToSlash(pagePath), content)
+		}
+		issues = append(issues, diagnostics.CheckImages(base, location, content, plan.HasFile, page.URL == render.NotFoundURL)...)
 	}
 	if len(issues) > 0 {
 		return diagnostics.Error{Issues: issues}

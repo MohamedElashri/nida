@@ -10,7 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/markdown"
+	"github.com/MohamedElashri/nida/internal/output"
+	"github.com/MohamedElashri/nida/internal/pipeline"
+	"github.com/MohamedElashri/nida/internal/render"
 )
 
 func TestBuildPublishesOnlyReferencedVariants(t *testing.T) {
@@ -63,7 +67,7 @@ widths = [2]
 		write(name, data.Bytes())
 	}
 	write("content/posts/bundle/index.md", []byte("+++\ntitle = \"Bundle\"\ntags = [\"images\"]\n+++\n![Chart](chart.png)\n\n![Feed image](/img/feed.png)\n"))
-	write("templates/index.html", []byte(`{{ define "index" }}<BASE href="img/"><img src="card.png" srcset="card.3w.png 3w">{{ end }}`))
+	write("templates/index.html", []byte(`{{ define "index" }}<BASE href="img/"><img src="card.png" srcset="card.3w.png 3w"><img src="/img%2Fcard.png">{{ end }}`))
 	runCommand("check")
 	for _, name := range []string{"public", ".nida-build-public"} {
 		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
@@ -84,8 +88,12 @@ widths = [2]
 	if hashed == "" || manifest["img/card.2w.png"] != "" || manifest["img/unused.3w.png"] != "" {
 		t.Fatalf("unexpected static variant set: %v", manifest)
 	}
-	if !strings.Contains(string(read("public/index.html")), filepath.Base(hashed)) {
+	home := string(read("public/index.html"))
+	if !strings.Contains(home, filepath.Base(hashed)) {
 		t.Fatalf("template did not use the fingerprinted variant %q", hashed)
+	}
+	if hashedOriginal := manifest["img/card.png"]; !strings.Contains(home, `src="/img%2F`+filepath.Base(hashedOriginal)+`"`) {
+		t.Fatalf("template did not preserve the escaped directory of %q:\n%s", hashedOriginal, home)
 	}
 	read("public/" + hashed)
 	read("public/img/unused.png")
@@ -122,6 +130,31 @@ widths = [2]
 	}
 	read("public/posts/bundle/chart.3w.png")
 	read("public/" + hashed)
+}
+
+func TestCheckPublishedImagesValidatesRewrittenURLs(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	cfg.BaseURL = "https://example.com/docs/"
+	cfg.Diagnostics.Enabled = true
+	result := buildResult{
+		cfg: cfg,
+		pages: []render.Page{{
+			URL:     "/posts/",
+			Content: `<base href="../"><img src="images/photo.svg">`,
+		}},
+	}
+	plan := output.NewPlan(nil)
+	if err := plan.Emit("images/photo.svg", "test image", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublishedImages(result, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	rewrite := pipeline.HTMLRewriter(cfg.BaseURL, pipeline.Manifest{"images/photo.svg": "images/missing.svg"})
+	err := checkPublishedImages(result, plan, rewrite)
+	if err == nil || !strings.Contains(err.Error(), `missing image asset "images/missing.svg"`) {
+		t.Fatalf("expected the missing published image to be detected, got %v", err)
+	}
 }
 
 func TestRebuildOmitsUnavailableBundleSrcsetCandidates(t *testing.T) {
