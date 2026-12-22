@@ -73,7 +73,7 @@ changelog:
 release:
   name_template: "Nida {{ .Version }}"
   prerelease: auto
-  make_latest: "{{ not .Prerelease }}"
+  make_latest: '{{ and (not .Prerelease) (eq (envOrDefault "NIDA_MAKE_LATEST" "false") "true") }}'
   github:
     owner: MohamedElashri
     name: nida

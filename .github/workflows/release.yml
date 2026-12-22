@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   release:
+    concurrency:
+      group: nida-tag-release
+      queue: max
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -78,6 +81,25 @@ jobs:
           version: "~> v2"
           install-only: true
 
+      - name: Choose stable release promotion
+        if: steps.tag.outputs.stable == 'true'
+        id: promotion
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          published="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')"
+          highest="$(printf '%s\n' "${TAG}" "${published}" | bash scripts/latest-stable-tag.sh)"
+          if [[ "${TAG}" == "${highest}" ]]; then
+            echo 'latest=true' >> "${GITHUB_OUTPUT}"
+          else
+            printf 'Keeping %s ahead of %s on the stable channel.\n' "${highest}" "${TAG}"
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7.3.0
         with:
@@ -88,9 +110,10 @@ jobs:
                 || 'release --snapshot --clean' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NIDA_MAKE_LATEST: ${{ steps.promotion.outputs.latest }}
 
       - name: Check out Homebrew tap
-        if: steps.tag.outputs.stable == 'true'
+        if: steps.promotion.outputs.latest == 'true'
         uses: actions/checkout@v7.0.1
         with:
           repository: MohamedElashri/homebrew-nida
@@ -98,7 +121,8 @@ jobs:
           path: homebrew-nida
 
       - name: Update Homebrew formula
-        if: steps.tag.outputs.stable == 'true'
+        if: steps.promotion.outputs.latest == 'true'
+        id: formula
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
@@ -109,6 +133,19 @@ jobs:
           TEMPLATE_FILE="packaging/homebrew/Formula/nida.rb.tpl"
           FORMULA_FILE="homebrew-nida/Formula/nida.rb"
           VERSION="${TAG#v}"
+
+          if [[ -f "${FORMULA_FILE}" ]]; then
+            current="$(sed -nE 's/^[[:space:]]*version "([^"]+)"[[:space:]]*$/\1/p' "${FORMULA_FILE}")"
+            if [[ ! "${current}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "could not determine the current Homebrew formula version" >&2
+              exit 1
+            fi
+            highest="$(printf '%s\n' "${TAG}" "v${current}" | bash scripts/latest-stable-tag.sh)"
+            if [[ "${TAG}" != "${highest}" ]]; then
+              printf 'Keeping Homebrew formula at %s.\n' "${current}"
+              exit 0
+            fi
+          fi
 
           mkdir -p "$(dirname "${FORMULA_FILE}")"
 
@@ -137,9 +174,10 @@ jobs:
             -e "s/__LINUX_X86_64_SHA__/${linux_x86_64_sha}/g" \
             -e "s/__LINUX_ARM64_SHA__/${linux_arm64_sha}/g" \
             "${TEMPLATE_FILE}" > "${FORMULA_FILE}"
+          echo 'update=true' >> "${GITHUB_OUTPUT}"
 
       - name: Commit and push Homebrew formula
-        if: steps.tag.outputs.stable == 'true'
+        if: steps.formula.outputs.update == 'true'
         shell: bash
         working-directory: homebrew-nida
         env:
