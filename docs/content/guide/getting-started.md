@@ -11,20 +11,22 @@ Nida keeps the publishing loop small: write Markdown, preview it with live reloa
 
 {{< tabs >}}
 {{< tab "Install script" >}}
-On Linux or macOS, the script installs the latest release into `$XDG_BIN_HOME` when set, or `$HOME/.local/bin` by default.
+On Linux or macOS, the script installs the latest stable release into `$XDG_BIN_HOME` when set, or `$HOME/.local/bin` by default.
 
 ```bash
 curl -fsSL https://melashri.net/nida/install.sh | sh
 ```
 
-The script detects your OS and CPU and downloads the matching archive from [GitHub Releases](https://github.com/MohamedElashri/nida/releases). It verifies the checksum when `sha256sum` or `shasum` is available. Set `NIDA_INSTALL_DIR` to choose another directory, `NIDA_INSTALL_SYSTEM=1` to use `/usr/local/bin` by default, or `NIDA_VERSION=vX.Y.Z` for a specific release.
+The script detects your OS and CPU and downloads the matching archive over HTTPS from [GitHub Releases](https://github.com/MohamedElashri/nida/releases). It requires `sha256sum` or `shasum` to verify the archive, then runs the staged binary to check its version before replacing an installation.
+
+Set `NIDA_INSTALL_DIR` to choose another directory or `NIDA_INSTALL_SYSTEM=1` to use `/usr/local/bin` by default. Set `NIDA_VERSION` to the exact tag for a specific release or release candidate.
 
 ```bash
 curl -fsSL https://melashri.net/nida/install.sh | NIDA_INSTALL_DIR="$HOME/bin" sh
 ```
 {{< /tab >}}
 {{< tab "Homebrew" >}}
-On macOS or Linux with Homebrew:
+On macOS or Linux, the Homebrew formula installs a stable release.
 
 ```bash
 brew tap MohamedElashri/nida

@@ -24,8 +24,12 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Test release installer
+        run: sh scripts/test-install.sh
+
       - name: Validate release tag
         if: startsWith(github.ref, 'refs/tags/')
+        id: tag
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
@@ -35,6 +39,9 @@ jobs:
           if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "release tags must look like v0.1.0 or v0.1.0-rc.1; got ${TAG}" >&2
             exit 1
+          fi
+          if [[ "${TAG}" != *-* ]]; then
+            echo 'stable=true' >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Read changelog entry
@@ -83,7 +90,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check out Homebrew tap
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.tag.outputs.stable == 'true'
         uses: actions/checkout@v7.0.1
         with:
           repository: MohamedElashri/homebrew-nida
@@ -91,7 +98,7 @@ jobs:
           path: homebrew-nida
 
       - name: Update Homebrew formula
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.tag.outputs.stable == 'true'
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
@@ -132,7 +139,7 @@ jobs:
             "${TEMPLATE_FILE}" > "${FORMULA_FILE}"
 
       - name: Commit and push Homebrew formula
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.tag.outputs.stable == 'true'
         shell: bash
         working-directory: homebrew-nida
         env:

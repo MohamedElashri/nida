@@ -72,6 +72,8 @@ changelog:
 
 release:
   name_template: "Nida {{ .Version }}"
+  prerelease: auto
+  make_latest: "{{ not .Prerelease }}"
   github:
     owner: MohamedElashri
     name: nida
