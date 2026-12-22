@@ -12,6 +12,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/i18n"
+	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func TestLoadFixtureTemplates(t *testing.T) {
@@ -74,6 +75,80 @@ func TestLoadUsesHTMLTemplateFiles(t *testing.T) {
 	}
 	if set.Has("ignored") {
 		t.Fatalf("expected non-HTML files to be ignored, got %v", availableNames(set))
+	}
+}
+
+func TestRootTemplatesSkipGeneratedPublicationDirectories(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.TemplateDir = "."
+	cfg.OutputDir = "build/current"
+	const generated = "Example: {{ missingExampleFunction }}"
+	for rel, body := range map[string]string{
+		"base.html":                                `{{ define "base" }}Base{{ end }}`,
+		"index.html":                               `{{ define "index" }}{{ template "ordinary" }}{{ end }}`,
+		".nida-build-handmade/partial.html":        `{{ define "ordinary" }}site partial{{ end }}`,
+		"build/current/page.html":                  generated,
+		"build/.nida-build-current/next/page.html": generated,
+		"old/" + safepath.PublicationOutputMarker:  safepath.PublicationMarker,
+		"old/page.html":                            generated,
+		".nida-build-old/owner":                    safepath.PublicationMarker,
+		".nida-build-old/previous/page.html":       generated,
+	} {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set, err := Load(root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := set.Execute("index", nil); err != nil || got != "site partial" {
+		t.Fatalf("index rendered %q, %v; want site partial", got, err)
+	}
+}
+
+func TestRootTemplatesKeepThemeLayersSeparate(t *testing.T) {
+	for _, themesDir := range []string{"themes", "."} {
+		t.Run(themesDir, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := config.DefaultSiteConfig()
+			cfg.TemplateDir, cfg.ThemesDir, cfg.Theme = ".", themesDir, "child"
+			files := map[string]string{
+				"base.html":           `{{ define "base" }}site {{ template "parent" . }} {{ template "local" . }}{{ end }}`,
+				"index.html":          `{{ define "index" }}{{ template "base" . }}{{ end }}`,
+				"partials/local.html": `{{ define "local" }}partial{{ end }}`,
+				"static/demo.html":    `<template>{{#if ready}}Ready{{/if}}</template>`,
+				"content/demo.html":   `<template>{{#if ready}}Ready{{/if}}</template>`,
+				"data/demo.html":      `<template>{{#if ready}}Ready{{/if}}</template>`,
+				filepath.Join(themesDir, "parent", "templates", "partials", "parent.html"): `{{ define "parent" }}inherited{{ end }}`,
+				filepath.Join(themesDir, "child", "config.toml"):                           `extends = "parent"`,
+				filepath.Join(themesDir, "child", "templates", "base.html"):                `{{ define "base" }}child base{{ end }}`,
+			}
+			if themesDir != "." {
+				files[filepath.Join(themesDir, "unused", "templates", "base.html")] = `{{ define "base" }}unused base{{ end }}`
+			}
+			for rel, body := range files {
+				file := filepath.Join(root, rel)
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set, err := Load(root, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := set.Execute("index", nil); err != nil || got != "site inherited partial" {
+				t.Fatalf("index rendered %q, %v; want site inherited partial", got, err)
+			}
+		})
 	}
 }
 
@@ -153,6 +228,44 @@ func TestReadFileAllowsContentBundleResource(t *testing.T) {
 	}
 	if got != "@article{example}" {
 		t.Fatalf("unexpected content bundle resource\nwant: %q\n got: %q", "@article{example}", got)
+	}
+}
+
+func TestRootReadFileRejectsGeneratedPublications(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.ContentDir, cfg.OutputDir = ".", "build/current"
+	for rel, body := range map[string]string{
+		"articles/cite.txt":                            "source",
+		"reused/fragment.txt":                          "source",
+		"reused/" + safepath.PublicationOutputMarker:   safepath.PublicationMarker,
+		"build/current/articles/cite.txt":              "generated",
+		"previous/articles/cite.txt":                   "generated",
+		"previous/" + safepath.PublicationOutputMarker: safepath.PublicationMarker,
+		".nida-build-previous/owner":                   safepath.PublicationMarker,
+		".nida-build-previous/next/cite.txt":           "generated",
+	} {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := readFileFunc(root, cfg)
+	for _, name := range []string{"articles/cite.txt", "reused/fragment.txt"} {
+		if got, err := read(name); err != nil || got != "source" {
+			t.Errorf("read %s: got %q, %v; want source", name, got, err)
+		}
+	}
+	for _, name := range []string{"build/current/articles/cite.txt", "previous/articles/cite.txt"} {
+		if got, err := read(name); err == nil || !strings.Contains(err.Error(), "generated publication output") {
+			t.Errorf("read %s: got %q, %v; want generated publication rejection", name, got, err)
+		}
+	}
+	if got, err := read(".nida-build-previous/next/cite.txt"); err == nil {
+		t.Errorf("read generated staging content %q", got)
 	}
 }
 

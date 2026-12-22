@@ -34,6 +34,8 @@ Template roots are walked in order, and later roots replace earlier entries with
 
 Shared templates are parsed into every renderable template, so common definitions can live in `base.html` or nested partial files. They are parsed root by root in the same order, so a site `templates/partials/footer.html` that defines `footer` replaces the theme's `footer` definition.
 
+With `template_dir = "."`, the site template walk skips the dedicated content, static, data, and theme directories. With both `template_dir` and `themes_dir` set to `"."`, it skips the directories of the selected theme and its ancestors. Theme templates enter the render set in their own layers through `internal/themes`.
+
 ## Template Helpers
 
 `funcMapWith` in `internal/templates` builds the function map once per template load, and `FuncMap` exposes the same map, including translations, to `internal/shortcodes`. The [template function reference](@/guide/templates.md#template-functions) lists every function.
@@ -86,7 +88,7 @@ Theme metadata is loaded from `themes/<name>/config.toml`. A theme can extend an
 extends = "base"
 ```
 
-`themes.Chain` returns the chain parent first and rejects circular inheritance. `config.toml` is optional; a theme without one extends nothing. `themes.Dirs` returns one subdirectory, such as `templates` or `static`, for every theme in the chain that has it.
+`themes.Chain` returns the chain parent first and rejects circular inheritance. A theme can omit `config.toml` if it extends nothing. `themes.Dirs` returns a requested subdirectory, such as `templates` or `static`, from each theme that has it. `themes.StaticDirs` returns static directories in lookup order, starting with the site and ending with the oldest ancestor.
 
 Theme `[extra]` values are merged with site `[extra]` as a shallow map merge: parent theme values first, then child theme values, then site values, so the most specific value wins. If you need nested merge behavior, add tests because theme-facing fields depend on this map.
 
@@ -94,7 +96,7 @@ Theme `[extra]` values are merged with site `[extra]` as a shallow map merge: pa
 
 `internal/render/theme.go` merges theme and site `[extra]` with `themes.MergeExtra` and exposes it as `.Theme.Extra`. For older themes it also fills named fields: main menu, social links, footer text, date format, author name, favicon paths, and Umami settings. New themes should read `.Theme.Extra` instead of adding more named fields.
 
-`.Theme.InlineCSS` is the first file found among `templates/style.css.html` in the site, `style.css.html` in each theme root (child first), and `static/site.css`. `{% include "file" %}` lines in it are expanded relative to the file.
+`.Theme.InlineCSS` is the first file found among `templates/style.css.html` in the site, `style.css.html` in each theme root (child first), and `static/site.css`. Template includes resolve relative to the file that contains them. Nida rejects symlinked paths and circular includes. An expansion can read up to 16 MiB of CSS input across up to 1024 include directives.
 
 ## Template Context
 

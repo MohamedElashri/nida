@@ -308,6 +308,7 @@ func CopyFile(srcRoot, src, dstRoot, dst string) error {
 
 const (
 	PublicationStatePrefix  = ".nida-build-"
+	PublicationLockPath     = ".nida-publish.lock"
 	PublicationOutputMarker = ".nida-publication"
 	PublicationMarker       = "nida publication v1\n"
 )
@@ -320,8 +321,7 @@ func IsPublicationState(root, dir string) bool {
 // PublishedOutputMarker returns the marker of an output with its own
 // publication journal. Older publications carry just the ownership string.
 func PublishedOutputMarker(root, dir string) string {
-	const previewSuffixSize = 65 // hexadecimal SHA-256 followed by a newline
-	marker := readPublicationMarker(root, dir, PublicationOutputMarker, len(PublicationMarker)+previewSuffixSize)
+	marker := readOutputMarker(root, dir)
 	if marker == "" || !IsPublicationState(root, PublicationStatePath(dir)) {
 		return ""
 	}
@@ -331,7 +331,22 @@ func PublishedOutputMarker(root, dir string) string {
 // IsPublishedOutput recognizes a published tree and its matching journal.
 // A journal can survive after the old output path is repurposed.
 func IsPublishedOutput(root, dir string) bool {
-	suffix, ok := strings.CutPrefix(PublishedOutputMarker(root, dir), PublicationMarker)
+	return validOutputMarker(PublishedOutputMarker(root, dir))
+}
+
+// HasPublicationTreeMarker checks the tree itself. For a backup, callers
+// must separately verify ownership of the containing publication journal.
+func HasPublicationTreeMarker(root, dir string) bool {
+	return validOutputMarker(readOutputMarker(root, dir))
+}
+
+func readOutputMarker(root, dir string) string {
+	const previewSuffixSize = 65 // hexadecimal SHA-256 followed by a newline
+	return readPublicationMarker(root, dir, PublicationOutputMarker, len(PublicationMarker)+previewSuffixSize)
+}
+
+func validOutputMarker(marker string) bool {
+	suffix, ok := strings.CutPrefix(marker, PublicationMarker)
 	if suffix == "" {
 		return ok
 	}
@@ -341,6 +356,16 @@ func IsPublishedOutput(root, dir string) bool {
 	}
 	_, err := hex.DecodeString(digest)
 	return err == nil
+}
+
+// IsGeneratedPublicationDir recognizes directories to skip when walking the
+// site root for source files. root, output and dir are absolute paths.
+func IsGeneratedPublicationDir(root, output, dir string) bool {
+	if dir == output || dir == PublicationStatePath(output) {
+		return true
+	}
+	return strings.HasPrefix(filepath.Base(dir), PublicationStatePrefix) && IsPublicationState(root, dir) ||
+		IsPublishedOutput(root, dir)
 }
 
 func readPublicationMarker(root, dir, name string, maxSize int) string {

@@ -3,9 +3,11 @@ package datafiles
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func TestLoadMergesFormatsDirectoriesAndThemes(t *testing.T) {
@@ -51,5 +53,49 @@ func TestLoadMergesFormatsDirectoriesAndThemes(t *testing.T) {
 	}
 	if _, ok := data[".hidden"]; ok {
 		t.Fatal("hidden directories must be skipped")
+	}
+}
+
+func TestLoadRejectsSymlinkedDataDirectoryParent(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "real", "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	cfg := config.DefaultSiteConfig()
+	cfg.DataDir = "alias/data"
+	if _, err := Load(root, cfg); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("symlinked data directory error = %v", err)
+	}
+}
+
+func TestRootDataSkipsGeneratedPublicationDirectories(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.DataDir = "."
+	cfg.OutputDir = "build/current"
+	for rel, body := range map[string]string{
+		"build/input.json":                        `{"name":"site input"}`,
+		"build/current/generated.json":            `{"name":"generated"}`,
+		"old/" + safepath.PublicationOutputMarker: safepath.PublicationMarker,
+		"old/generated.json":                      `{"name":"old generated"}`,
+		".nida-build-old/owner":                   safepath.PublicationMarker,
+	} {
+		file := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := Load(root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build, ok := data["build"].(map[string]any); !ok || len(build) != 1 || build["input"] == nil || len(data) != 1 {
+		t.Fatalf("expected only the ordinary data file, got %#v", data)
 	}
 }

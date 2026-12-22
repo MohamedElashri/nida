@@ -33,44 +33,57 @@ func Load(siteRoot string, cfg config.SiteConfig) (map[string]any, error) {
 		return nil, fmt.Errorf("resolve data dir: %w", err)
 	}
 	roots = append(roots, siteData)
+	output, err := safepath.Join(absSiteRoot, cfg.OutputDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve output dir: %w", err)
+	}
 
 	data := map[string]any{}
 	for _, root := range roots {
-		if err := loadDir(root, data); err != nil {
+		if err := loadDir(absSiteRoot, output, root, data); err != nil {
 			return nil, err
 		}
 	}
 	return data, nil
 }
 
-func loadDir(root string, data map[string]any) error {
-	if _, err := os.Stat(root); os.IsNotExist(err) {
+func loadDir(siteRoot, output, path string, data map[string]any) error {
+	root, err := safepath.OpenDirectory(siteRoot, path)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	if err != nil {
+		return fmt.Errorf("open data directory %q: %w", path, err)
+	}
+	defer func() { _ = root.Close() }()
+	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if strings.HasPrefix(d.Name(), ".") && path != root {
+		if strings.HasPrefix(d.Name(), ".") && rel != "." {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
+		file := filepath.Join(path, filepath.FromSlash(rel))
 		if d.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("refuse data symlink %q", path)
+			return fmt.Errorf("refuse data symlink %q", file)
 		}
 		if d.IsDir() {
+			if path == siteRoot && rel != "." && safepath.IsGeneratedPublicationDir(siteRoot, output, file) {
+				return fs.SkipDir
+			}
 			return nil
 		}
-		ext := strings.ToLower(filepath.Ext(path))
+		ext := strings.ToLower(filepath.Ext(rel))
 		if ext != ".toml" && ext != ".json" && ext != ".yaml" && ext != ".yml" {
 			return nil
 		}
 
-		raw, err := os.ReadFile(path)
+		raw, err := safepath.ReadFileAt(root, filepath.FromSlash(rel))
 		if err != nil {
-			return fmt.Errorf("read data file %q: %w", path, err)
+			return fmt.Errorf("read data file %q: %w", file, err)
 		}
 		var value any
 		switch ext {
@@ -84,14 +97,10 @@ func loadDir(root string, data map[string]any) error {
 			err = yaml.Unmarshal(raw, &value)
 		}
 		if err != nil {
-			return fmt.Errorf("parse data file %q: %w", path, err)
+			return fmt.Errorf("parse data file %q: %w", file, err)
 		}
 
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		keys := strings.Split(filepath.ToSlash(strings.TrimSuffix(rel, filepath.Ext(rel))), "/")
+		keys := strings.Split(strings.TrimSuffix(rel, filepath.Ext(rel)), "/")
 		target := data
 		for _, key := range keys[:len(keys)-1] {
 			next, ok := target[key].(map[string]any)

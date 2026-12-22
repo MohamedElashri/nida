@@ -3,15 +3,24 @@ package render
 import (
 	"fmt"
 	"html/template"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/themes"
 )
+
+const (
+	maxInlineCSSBytes = 16 << 20
+	maxCSSIncludes    = 1024
+)
+
+var cssInclude = regexp.MustCompile(`\{%\s*include\s+"([^"]+)"(?:\s+ignore missing)?\s*%\}`)
 
 func buildTheme(siteRoot string, cfg config.SiteConfig) (Theme, error) {
 	chain, err := themes.Chain(siteRoot, cfg)
@@ -21,7 +30,7 @@ func buildTheme(siteRoot string, cfg config.SiteConfig) (Theme, error) {
 
 	mergedExtra := themes.MergeExtra(chain, cfg.Extra)
 
-	inlineCSS, err := loadInlineCSS(siteRoot, cfg)
+	inlineCSS, err := loadInlineCSS(siteRoot, cfg, chain)
 	if err != nil && !os.IsNotExist(err) {
 		return Theme{}, fmt.Errorf("load inline css: %w", err)
 	}
@@ -49,86 +58,84 @@ func buildTheme(siteRoot string, cfg config.SiteConfig) (Theme, error) {
 
 // loadInlineCSS reads style.css.html from the site templates, then each
 // theme (child first), falling back to static/site.css.
-func loadInlineCSS(siteRoot string, cfg config.SiteConfig) (string, error) {
-	if abs, err := filepath.Abs(siteRoot); err == nil {
-		siteRoot = abs
-	}
-	candidates := []string{filepath.Join(siteRoot, cfg.TemplateDir, "style.css.html")}
-	chain, err := themes.Chain(siteRoot, cfg)
+func loadInlineCSS(siteRoot string, cfg config.SiteConfig, chain []themes.Theme) (string, error) {
+	local, err := safepath.Join(siteRoot, filepath.Join(cfg.TemplateDir, "style.css.html"))
 	if err != nil {
 		return "", err
 	}
-	for i := len(chain) - 1; i >= 0; i-- {
-		candidates = append(candidates, filepath.Join(chain[i].Dir, "style.css.html"))
+	candidates := []string{local}
+	for _, theme := range slices.Backward(chain) {
+		candidates = append(candidates, filepath.Join(theme.Dir, "style.css.html"))
 	}
 	for _, path := range candidates {
-		if err := safepath.EnsureNoSymlinkPath(siteRoot, path); err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
-		expanded, err := expandTemplateIncludes(path)
-		if err == nil {
-			return expanded, nil
-		}
+		expanded, err := expandInlineCSS(siteRoot, path)
 		if !os.IsNotExist(err) {
-			return "", err
+			return expanded, err
 		}
 	}
-	fallbackPath, joinErr := safepath.Join(siteRoot, filepath.Join(cfg.StaticDir, "site.css"))
-	if joinErr != nil {
-		return "", joinErr
-	}
-	if err := safepath.EnsureNoSymlinkPath(siteRoot, fallbackPath); err != nil && !os.IsNotExist(err) {
+	fallback, err := safepath.Join(siteRoot, filepath.Join(cfg.StaticDir, "site.css"))
+	if err != nil {
 		return "", err
 	}
-	data, fallbackErr := os.ReadFile(fallbackPath)
-	if fallbackErr != nil {
-		return "", fallbackErr
+	return readInlineCSS(siteRoot, fallback, maxInlineCSSBytes)
+}
+
+func readInlineCSS(siteRoot, path string, limit int) (string, error) {
+	file, err := safepath.OpenFile(siteRoot, path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil {
+		return "", fmt.Errorf("read inline css %q: %w", path, err)
+	}
+	if len(data) > limit {
+		return "", fmt.Errorf("inline css exceeds the %d MiB input limit at %q", maxInlineCSSBytes>>20, path)
 	}
 	return string(data), nil
 }
 
-func expandTemplateIncludes(path string) (string, error) {
-	if err := safepath.EnsureNoSymlinkPath(filepath.Dir(path), path); err != nil {
-		return "", err
-	}
-	if err := safepath.RejectSymlink(path); err != nil {
-		return "", err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-
-	text := string(data)
-	dir := filepath.Dir(path)
-	re := regexp.MustCompile(`\{%\s*include\s+"([^"]+)"(?:\s+ignore missing)?\s*%\}`)
-	matches := re.FindAllStringSubmatchIndex(text, -1)
-	if len(matches) == 0 {
-		return text, nil
-	}
-
-	var b strings.Builder
-	last := 0
-	for _, match := range matches {
-		b.WriteString(text[last:match[0]])
-		includeName := text[match[2]:match[3]]
-		includePath, err := safepath.Join(dir, includeName)
-		if err != nil {
-			return "", err
+func expandInlineCSS(siteRoot, path string) (string, error) {
+	var css strings.Builder
+	active := map[string]bool{}
+	remainingBytes, remainingIncludes := maxInlineCSSBytes, maxCSSIncludes
+	var expand func(string) error
+	expand = func(file string) error {
+		if active[file] {
+			return fmt.Errorf("circular inline css include %q", file)
 		}
-		expanded, err := expandTemplateIncludes(includePath)
+		text, err := readInlineCSS(siteRoot, file, remainingBytes)
 		if err != nil {
-			if os.IsNotExist(err) {
-				last = match[1]
-				continue
+			return err
+		}
+		remainingBytes -= len(text)
+		active[file] = true
+		defer delete(active, file)
+
+		last := 0
+		for _, match := range cssInclude.FindAllStringSubmatchIndex(text, remainingIncludes+1) {
+			if remainingIncludes == 0 {
+				return fmt.Errorf("inline css exceeds the limit of %d includes at %q", maxCSSIncludes, file)
 			}
-			return "", err
+			remainingIncludes--
+			css.WriteString(text[last:match[0]])
+			include, err := safepath.Join(filepath.Dir(file), text[match[2]:match[3]])
+			if err != nil {
+				return err
+			}
+			if err := expand(include); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			last = match[1]
 		}
-		b.WriteString(expanded)
-		last = match[1]
+		css.WriteString(text[last:])
+		return nil
 	}
-	b.WriteString(text[last:])
-	return b.String(), nil
+	if err := expand(path); err != nil {
+		return "", err
+	}
+	return css.String(), nil
 }
 
 func navItems(value any) []NavItem {

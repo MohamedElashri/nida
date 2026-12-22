@@ -299,7 +299,7 @@ On top of Go's built-in template functions, Nida provides:
 | `imageSrcset`, `imagePresetSrcset`, `imagePresetSizes` | | Responsive image attributes, described above. |
 | `imageVariant` | `imageVariant "images/hero.jpg" 768` | URL for a width variant such as `images/hero.768w.jpg`, with the base path. Enable image processing and include the width in the pipeline settings. |
 | `resizeImage` | `resizeImage "images/hero.jpg" 400 300 "png"` | Resize to exact dimensions and return the URL. The build publishes the derivative under `processed_images/` with a filename based on the source bytes and resize settings; the format is `jpg`, `png`, or `gif` (anything else becomes `jpg`), or empty to keep the source format. |
-| `readFile` | `readFile "static/logo.svg"` | Read a file from the content, template, or static directories, or from a theme's `templates/` or `static/`. |
+| `readFile` | `readFile "static/logo.svg"` | Read a source file from the content, template, or static directories, or from a theme's `templates/` or `static/`. Generated output and staging directories are excluded, including earlier Nida publications. |
 | `unsafeHTML`, `unsafeCSS` | `unsafeHTML .Page.BodyHTML` | Mark trusted strings as HTML or CSS. `safeHTML` and `safeCSS` are older names. |
 
 Next: publish a site in [Deployment](@/guide/deployment.md).

@@ -144,6 +144,20 @@ func writeContentFile(t *testing.T, path string, contents string) {
 	}
 }
 
+func TestRootContentSkipsActiveRootThemes(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"article.md", "child/README.md", "parent/README.md"} {
+		writeContentFile(t, filepath.Join(root, filepath.FromSlash(rel)), "+++\ntitle = \"Page\"\n+++\n\n# Page\n")
+	}
+	writeContentFile(t, filepath.Join(root, "child", "config.toml"), `extends = "parent"`)
+	cfg := config.DefaultSiteConfig()
+	cfg.ContentDir, cfg.ThemesDir, cfg.Theme = ".", ".", "child"
+	pages, _, err := Discover(root, cfg)
+	if err != nil || len(pages) != 1 || pages[0].RelativePath != "article.md" {
+		t.Fatalf("expected the site article and no theme files, got %+v, %v", pages, err)
+	}
+}
+
 func TestDiscoverBundlePage(t *testing.T) {
 	dir := t.TempDir()
 	writeSiteConfig(t, dir)

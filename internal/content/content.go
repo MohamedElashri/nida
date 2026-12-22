@@ -14,6 +14,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/frontmatter"
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"github.com/MohamedElashri/nida/internal/themes"
 )
 
 func Discover(siteRoot string, cfg config.SiteConfig) ([]Page, []Section, error) {
@@ -61,6 +62,15 @@ func discoverAll(siteRoot, contentRoot string, cfg config.SiteConfig, outputRoot
 				excluded[dir] = true
 			}
 		}
+		if safepath.CleanRelative(cfg.ThemesDir) == "." && cfg.Theme != "" {
+			chain, err := themes.Chain(siteRoot, cfg)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, theme := range chain {
+				excluded[theme.Dir] = true
+			}
+		}
 	}
 
 	err := filepath.WalkDir(contentRoot, func(path string, d fs.DirEntry, walkErr error) error {
@@ -80,10 +90,7 @@ func discoverAll(siteRoot, contentRoot string, cfg config.SiteConfig, outputRoot
 				case ".git", ".hg", ".svn":
 					return fs.SkipDir
 				}
-				if strings.HasPrefix(d.Name(), safepath.PublicationStatePrefix) && safepath.IsPublicationState(contentRoot, path) {
-					return fs.SkipDir
-				}
-				if safepath.IsPublishedOutput(contentRoot, path) {
+				if safepath.IsGeneratedPublicationDir(contentRoot, outputRoot, path) {
 					return fs.SkipDir
 				}
 			}

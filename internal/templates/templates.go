@@ -79,10 +79,47 @@ func LoadWithImages(siteRoot string, cfg config.SiteConfig, images *ImageOutputs
 	if err != nil {
 		return Set{}, err
 	}
-	return loadFromRoots(absSiteRoot, templateRoots, funcs)
+	output, err := safepath.Join(absSiteRoot, cfg.OutputDir)
+	if err != nil {
+		return Set{}, fmt.Errorf("resolve output dir: %w", err)
+	}
+	var excluded map[string]bool
+	if siteTemplateRoot == absSiteRoot {
+		excluded, err = rootTemplateExclusions(absSiteRoot, cfg)
+		if err != nil {
+			return Set{}, err
+		}
+	}
+	return loadFromRoots(absSiteRoot, output, templateRoots, excluded, funcs)
 }
 
-func loadFromRoots(siteRoot string, roots []string, funcs template.FuncMap) (Set, error) {
+// Dedicated source directories are not site partials. Theme templates
+// enter as their own layers even when the theme store is the site root.
+func rootTemplateExclusions(siteRoot string, cfg config.SiteConfig) (map[string]bool, error) {
+	excluded := map[string]bool{}
+	for _, dir := range []string{cfg.ContentDir, cfg.StaticDir, cfg.DataDir, cfg.ThemesDir} {
+		root, err := safepath.Join(siteRoot, dir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve template exclusion %q: %w", dir, err)
+		}
+		if root != siteRoot {
+			excluded[root] = true
+		}
+	}
+	if safepath.CleanRelative(cfg.ThemesDir) != "." {
+		return excluded, nil
+	}
+	chain, err := themes.Chain(siteRoot, cfg)
+	if err != nil {
+		return nil, err
+	}
+	for _, theme := range chain {
+		excluded[theme.Dir] = true
+	}
+	return excluded, nil
+}
+
+func loadFromRoots(siteRoot, output string, roots []string, excluded map[string]bool, funcs template.FuncMap) (Set, error) {
 	var shared []string
 	entries := map[string]string{}
 
@@ -97,7 +134,13 @@ func loadFromRoots(siteRoot string, roots []string, funcs template.FuncMap) (Set
 			if walkErr != nil {
 				return walkErr
 			}
-			if d.IsDir() || filepath.Ext(path) != templateExt {
+			if d.IsDir() {
+				if root == siteRoot && path != root && (excluded[path] || safepath.IsGeneratedPublicationDir(siteRoot, output, path)) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if filepath.Ext(path) != templateExt {
 				return nil
 			}
 			if d.Type()&fs.ModeSymlink != 0 {
@@ -353,6 +396,7 @@ func readFileFunc(siteRoot string, cfg config.SiteConfig) func(string) (string, 
 		absSiteRoot = siteRoot
 	}
 	allowedRoots := readFileAllowedRoots(absSiteRoot, cfg)
+	output, outputErr := safepath.Join(absSiteRoot, cfg.OutputDir)
 	return func(path string) (string, error) {
 		if containsHiddenPathSegment(path) {
 			return "", fmt.Errorf("readFile refuses hidden path segment in %q", path)
@@ -364,11 +408,14 @@ func readFileFunc(siteRoot string, cfg config.SiteConfig) func(string) (string, 
 		if !pathUnderAnyRoot(allowedRoots, fullPath) {
 			return "", fmt.Errorf("readFile path %q is outside allowed content/template/static roots", path)
 		}
-		if err := safepath.EnsureNoSymlinkPath(absSiteRoot, fullPath); err != nil {
-			return "", err
+		if outputErr != nil {
+			return "", fmt.Errorf("readFile resolve output dir: %w", outputErr)
 		}
-		if err := safepath.RejectSymlink(fullPath); err != nil {
-			return "", err
+		for dir := fullPath; dir != absSiteRoot; {
+			dir = filepath.Dir(dir)
+			if dir != absSiteRoot && safepath.IsGeneratedPublicationDir(absSiteRoot, output, dir) {
+				return "", fmt.Errorf("readFile path %q is within generated publication output", path)
+			}
 		}
 		data, err := safepath.ReadFile(absSiteRoot, fullPath)
 		if err != nil {

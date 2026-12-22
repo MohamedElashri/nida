@@ -110,10 +110,21 @@ func Create(siteRoot string, cfg config.SiteConfig, target string, now time.Time
 		return Result{}, fmt.Errorf("render archetype %s: %w", source, err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+	root, err := safepath.OpenDirectory(absSiteRoot, absSiteRoot)
+	if err != nil {
+		return Result{}, fmt.Errorf("open site directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	parent := filepath.Dir(filepath.Join(cfg.ContentDir, filepath.FromSlash(rel)))
+	if err := root.MkdirAll(parent, 0o755); err != nil {
 		return Result{}, fmt.Errorf("create directory: %w", err)
 	}
-	file, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	dir, err := safepath.OpenDirectoryAt(root, parent)
+	if err != nil {
+		return Result{}, fmt.Errorf("open content directory: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	file, err := dir.OpenFile(filepath.Base(outPath), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return Result{}, fmt.Errorf("create %s: %w", outPath, err)
 	}
@@ -147,13 +158,7 @@ func findArchetype(absSiteRoot string, cfg config.SiteConfig, section string) (s
 	for _, name := range names {
 		for _, dir := range dirs {
 			file := filepath.Join(dir, name)
-			if err := safepath.RejectSymlink(file); err != nil {
-				if os.IsNotExist(err) {
-					continue
-				}
-				return "", "", err
-			}
-			data, err := os.ReadFile(file)
+			data, err := safepath.ReadFile(absSiteRoot, file)
 			if err == nil {
 				return string(data), file, nil
 			}
