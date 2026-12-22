@@ -24,7 +24,7 @@ func TestRewriteCSSPointsReferencesAtFingerprints(t *testing.T) {
 		`.d{background:url(https://cdn.example.com/a.woff2)}` +
 		`.e{background:url(missing.png)}`
 
-	got := rewriteCSS(css, "css/site.css", manifest, "/blog")
+	got := rewriteCSS(css, cssReferences(css, "css/site.css", "/blog"), manifest)
 	want := `@font-face{src:url("../fonts/a.11111111.woff2") format("woff2")}` +
 		`.a{background:url('../img/bg.22222222.png?v=1#x')}` +
 		`.b{background:url(/blog/fonts/a.11111111.woff2)}` +
@@ -38,10 +38,39 @@ func TestRewriteCSSPointsReferencesAtFingerprints(t *testing.T) {
 
 func TestRewriteCSSWithoutBasePath(t *testing.T) {
 	manifest := Manifest{"fonts/a.woff2": "fonts/a.11111111.woff2"}
-	got := rewriteCSS(`src:url(/fonts/a.woff2) url(fonts/a.woff2)`, "site.css", manifest, "")
+	source := `src:url(/fonts/a.woff2) url(fonts/a.woff2)`
+	got := rewriteCSS(source, cssReferences(source, "site.css", ""), manifest)
 	want := `src:url(/fonts/a.11111111.woff2) url(fonts/a.11111111.woff2)`
 	if got != want {
 		t.Fatalf("rewriteCSS() = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteCSSUsesURLTokensAndPreservesEscaping(t *testing.T) {
+	manifest := Manifest{
+		"img/logo with space.svg": "img/logo with space.11111111.svg",
+		"img/plain.svg":           "img/plain.22222222.svg",
+		"img/clock:face.svg":      "img/clock:face.33333333.svg",
+	}
+	source := `/* url(../img/plain.svg) */
+.sample::before { content: 'Use url("../img/plain.svg").'; }
+.sample { --label: @import "../img/plain.svg"; }
+.hero { background: URL( "../img/logo%20with%20space.svg?theme=light#shape" ); }
+.root { background: url('/my%20blog/img/logo%20with%20space.svg'); }
+.escaped { background: url(../img\2f logo\20 with\ space.svg\3f x=1\#shape); }
+.encoded { background: url(../img%2Fclock%3Aface.svg); }
+`
+	want := `/* url(../img/plain.svg) */
+.sample::before { content: 'Use url("../img/plain.svg").'; }
+.sample { --label: @import "../img/plain.svg"; }
+.hero { background: URL( "../img/logo%20with%20space.11111111.svg?theme=light#shape" ); }
+.root { background: url('/my%20blog/img/logo%20with%20space.11111111.svg'); }
+.escaped { background: url(../img\2f logo%20with%20space.11111111.svg\3f x=1\#shape); }
+.encoded { background: url(../img%2Fclock%3Aface.33333333.svg); }
+`
+	got := rewriteCSS(source, cssReferences(source, "css/site.css", "/my%20blog"), manifest)
+	if got != want {
+		t.Fatalf("rewriteCSS() =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -49,20 +78,21 @@ func TestEmitStylesheetsWritesImportsFirst(t *testing.T) {
 	out := t.TempDir()
 	manifest := Manifest{"fonts/a.woff2": "fonts/a.11111111.woff2"}
 	pending := []pendingStylesheet{
-		{rel: "main.css", data: []byte(`@import "theme.css";body{font:1em x}`)},
-		{rel: "theme.css", data: []byte(`@font-face{src:url(fonts/a.woff2)}`)},
+		{rel: "main.css", data: []byte(`@IMPORT /* comment */ "theme%20base.css?media=screen";body{font:1em x}`)},
+		{rel: "theme base.css", data: []byte(`/* url(main.css) */@font-face{src:url(fonts/a.woff2)}`)},
 	}
 	if err := emitStylesheets(pending, manifest, "", testFileEmitter(out)); err != nil {
 		t.Fatalf("emitStylesheets: %v", err)
 	}
 
-	theme := readOutput(t, out, manifest["theme.css"])
+	theme := readOutput(t, out, manifest["theme base.css"])
 	if !strings.Contains(theme, "fonts/a.11111111.woff2") {
 		t.Fatalf("theme.css not rewritten: %q", theme)
 	}
 	main := readOutput(t, out, manifest["main.css"])
-	if !strings.Contains(main, `@import "`+filepath.Base(manifest["theme.css"])+`"`) {
-		t.Fatalf("main.css import not rewritten to %s: %q", manifest["theme.css"], main)
+	wantImport := `@IMPORT /* comment */ "` + strings.ReplaceAll(filepath.Base(manifest["theme base.css"]), " ", "%20") + `?media=screen"`
+	if !strings.Contains(main, wantImport) {
+		t.Fatalf("main.css import not rewritten to %q: %q", wantImport, main)
 	}
 }
 
