@@ -16,7 +16,6 @@ import (
 	"github.com/MohamedElashri/nida/internal/content"
 	"github.com/MohamedElashri/nida/internal/htmlrefs"
 	"github.com/MohamedElashri/nida/internal/markdown"
-	"github.com/MohamedElashri/nida/internal/route"
 )
 
 type Issue struct {
@@ -54,9 +53,6 @@ func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Secti
 		checker.checkDocument(page.RelativePath, page.BodyMarkdown)
 	}
 	for _, section := range sections {
-		if section.Draft && !cfg.Drafts {
-			continue
-		}
 		checker.checkDocument(section.RelativePath, section.BodyMarkdown)
 	}
 
@@ -100,16 +96,11 @@ func (c *checker) checkDocument(relativePath, body string) {
 }
 
 func (c *checker) checkInternalReference(relativePath, destination string) {
-	if !strings.HasPrefix(strings.TrimSpace(destination), "@/") {
+	destination = strings.TrimSpace(destination)
+	if !strings.HasPrefix(destination, "@/") {
 		return
 	}
-	withoutPrefix := strings.TrimPrefix(strings.TrimSpace(destination), "@/")
-	target, _ := route.SplitSuffix(withoutPrefix)
-	if _, ok := c.lookup[target]; ok {
-		return
-	}
-	withoutExt := strings.TrimSuffix(target, ".md")
-	if _, ok := c.lookup[withoutExt]; ok {
+	if _, ok := c.lookup.Resolve(destination); ok {
 		return
 	}
 	c.add(relativePath, fmt.Sprintf("broken internal link %q", destination))

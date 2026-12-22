@@ -22,6 +22,18 @@ func TestCheckReportsBrokenInternalLink(t *testing.T) {
 	}
 }
 
+func TestCheckIncludesDraftMarkedSection(t *testing.T) {
+	section := content.Section{
+		RelativePath: "posts/_index.md",
+		BodyMarkdown: `[Missing](@/posts/missing.md)`,
+		Draft:        true,
+	}
+	err := Check(testConfig(), nil, []content.Section{section}, markdown.PathLookup{})
+	if err == nil || !strings.Contains(err.Error(), `posts/_index.md: broken internal link "@/posts/missing.md"`) {
+		t.Fatalf("expected broken internal link on the published section, got %v", err)
+	}
+}
+
 func TestCheckIgnoresInternalLinkInsideCodeBlock(t *testing.T) {
 	page := diagnosticPage("posts/hello.md", "```md\n[Missing](@/posts/missing.md)\n```\n")
 

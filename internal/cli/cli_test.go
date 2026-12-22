@@ -316,6 +316,36 @@ func TestCheckReportsBrokenLinksWithoutWritingOutput(t *testing.T) {
 	}
 }
 
+func TestCheckExternalIncludesSectionAndProtocolRelativeLinks(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run(stdout, stderr, []string{"init", dir}); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	for name, suffix := range map[string]string{
+		"config.toml":             "\n[markdown]\nunsafe_html = true\n",
+		"content/pages/about.md":  "\n<a href=\"//127.0.0.1:1/article-link\">Article link</a>\n",
+		"content/posts/_index.md": "\n[Section link](https://127.0.0.1:1/section-link)\n",
+	} {
+		file := filepath.Join(dir, name)
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, append(body, suffix...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run(stdout, stderr, []string{"check", "--external", dir}); code == 0 {
+		t.Fatal("expected the public-only checker to reject both local URLs")
+	}
+	for _, want := range []string{"http://127.0.0.1:1/article-link", "https://127.0.0.1:1/section-link", "2 of 2 external links failed"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("expected %q in %s", want, stderr)
+		}
+	}
+}
+
 func TestLoadCommandConfigAppliesBuildOverrides(t *testing.T) {
 	cfg, _, err := loadCommandConfig(commandOptions{
 		siteRoot:  filepath.Join("..", "..", "example-site"),

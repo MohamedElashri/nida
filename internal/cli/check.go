@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/url"
+	"slices"
 	"time"
 
 	"github.com/MohamedElashri/nida/internal/config"
@@ -36,11 +39,21 @@ func runCheck(stdout, stderr io.Writer, opts commandOptions) int {
 	colors := colorsFor(stdout)
 	external := ""
 	if opts.external {
-		sources := make([]linkcheck.Source, 0, len(state.Index.AllPages))
+		base, err := url.Parse(cfg.BaseURL)
+		if err != nil {
+			return writeCommandError(stderr, err)
+		}
+		sources := make([]linkcheck.Source, 0, len(state.Index.AllPages)+len(state.Index.SectionLookup))
 		for _, page := range state.Index.AllPages {
 			sources = append(sources, linkcheck.Source{Path: page.RelativePath, HTML: page.BodyHTML})
 		}
-		links := linkcheck.Collect(sources)
+		for _, sectionPath := range slices.Sorted(maps.Keys(state.Index.SectionLookup)) {
+			section := state.Index.SectionLookup[sectionPath]
+			if section.BodyHTML != "" {
+				sources = append(sources, linkcheck.Source{Path: section.RelativePath, HTML: section.BodyHTML})
+			}
+		}
+		links := linkcheck.Collect(sources, base.Scheme)
 		client := linkcheck.NewClient(opts.allowPrivateLinks)
 		defer client.CloseIdleConnections()
 		problems := linkcheck.Check(context.Background(), links, client)

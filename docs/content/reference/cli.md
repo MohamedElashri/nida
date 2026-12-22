@@ -135,7 +135,9 @@ Plans the full site without writing output. It checks asset output paths, broken
 
 Use root-relative or absolute image URLs in custom 404 pages so assets resolve from nested missing URLs.
 
-`--external` also requests every external link in page content (HEAD, falling back to GET) and fails on network errors or HTTP 4xx/5xx. It needs network access, so it is opt-in. The checker connects directly to public addresses, including when a link redirects. Use `--allow-private-links` with `--external` to check trusted private links or use the environment’s HTTP proxy.
+`--external` requests HTTP and HTTPS links in published page and section bodies and fails on network errors or HTTP 4xx/5xx. A link such as `//example.com/docs` uses the scheme from `base_url`. Nida tries HEAD first and falls back to GET when needed. The checker connects directly to public addresses, including on redirects. Use `--allow-private-links` with `--external` to check trusted private links or use the environment's HTTP proxy.
+
+The checker rejects links and redirects that include URL credentials. Query strings are sent to the linked URL and omitted from diagnostics and redirect referrers.
 
 Check accepts `--site`/`-s`, `--config`/`-c`, `--drafts`/`-d`, `--future`/`-f`, `--external`, `--allow-private-links`, and `--compile-sass`.
 

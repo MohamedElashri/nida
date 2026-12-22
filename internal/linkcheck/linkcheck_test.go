@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,8 +32,8 @@ func TestCollectAndCheck(t *testing.T) {
 
 	links := Collect([]Source{
 		{Path: "a.md", HTML: `<a href="` + server.URL + `/ok">x</a> <a href="` + server.URL + `/missing#frag">y</a>`},
-		{Path: "b.md", HTML: `<a href="` + server.URL + `/missing">z</a> <a href="` + server.URL + `/no-head">w</a> <a href="/local/">l</a>`},
-	})
+		{Path: "b.md", HTML: `<a href="` + strings.TrimPrefix(server.URL, "http:") + `/missing">z</a> <a href="` + server.URL + `/no-head">w</a> <a href="/local/">l</a>`},
+	}, "http")
 	if len(links) != 3 || len(links[server.URL+"/missing"]) != 2 {
 		t.Fatalf("unexpected links %v", links)
 	}
@@ -85,8 +86,59 @@ func TestPublicDialBoundsDNSAndFallback(t *testing.T) {
 
 func TestCollectReadsActualHTMLLinks(t *testing.T) {
 	links := Collect([]Source{{Path: "sample.md", HTML: "<a href='https://example.test/real?x=1&#38;y=2#section'>Read</a>" +
-		"<span data-href=\"https://example.test/note\">Note</span><!-- <a href=\"https://example.test/comment\">Sample</a> -->"}})
+		"<span data-href=\"https://example.test/note\">Note</span><!-- <a href=\"https://example.test/comment\">Sample</a> -->"}}, "https")
 	if len(links) != 1 || len(links["https://example.test/real?x=1&y=2"]) != 1 {
 		t.Fatalf("unexpected links: %v", links)
 	}
+}
+
+func TestCheckOmitsURLDetailsFromDiagnostics(t *testing.T) {
+	client := &http.Client{Transport: linkTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/status" || req.URL.RawQuery != "view=compact" {
+			t.Errorf("unexpected request path or query")
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	})}
+	problems := Check(t.Context(), map[string][]string{
+		"https://example.test/status?view=compact": {"status.md"},
+		"https://publisher@example.test/login":     {"login.md"},
+	}, client)
+	if len(problems) != 2 || problems[0].URL != "https://example.test/status" || problems[0].Message != "HTTP 404" ||
+		problems[1].URL != "https://example.test/login" || problems[1].Message != errLinkUserInfo.Error() {
+		t.Fatal("expected redacted status and credentialed-link diagnostics")
+	}
+}
+
+func TestCheckRedirectsWithoutForwardingReferrer(t *testing.T) {
+	client := &http.Client{Transport: linkTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/first":
+			return redirectLink("https://other.example.test/next"), nil
+		case "/restricted":
+			return redirectLink("https://publisher@other.example.test/login"), nil
+		case "/next":
+			if req.Header.Get("Referer") != "" {
+				t.Error("redirected request included a Referer")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		default:
+			t.Error("unexpected redirected request")
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
+	})}
+	problems := Check(t.Context(), map[string][]string{
+		"https://example.test/first?view=compact": {"first.md"},
+		"https://example.test/restricted":         {"restricted.md"},
+	}, client)
+	if len(problems) != 1 || problems[0].URL != "https://example.test/restricted" || problems[0].Message != errLinkUserInfo.Error() {
+		t.Fatal("expected only the credentialed redirect to fail")
+	}
+}
+
+type linkTransport func(*http.Request) (*http.Response, error)
+
+func (f linkTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func redirectLink(location string) *http.Response {
+	return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {location}}, Body: http.NoBody}
 }
