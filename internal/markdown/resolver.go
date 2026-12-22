@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/route"
@@ -25,14 +26,25 @@ func (lookup PathLookup) Resolve(path string) (string, bool) {
 		return "", false
 	}
 	relative, suffix := route.SplitSuffix(reference)
-	target, found := lookup[relative]
-	if !found {
-		target, found = lookup[strings.TrimSuffix(relative, ".md")]
+	if decoded, err := url.PathUnescape(relative); err == nil && decoded != relative {
+		if target, found := lookup.contentPath(decoded); found {
+			return route.EscapePath(target) + suffix, true
+		}
 	}
+	// Literal paths also work in Markdown's angle-bracket destinations.
+	target, found := lookup.contentPath(relative)
 	if !found {
 		return "", false
 	}
 	return route.EscapePath(target) + suffix, true
+}
+
+func (lookup PathLookup) contentPath(relative string) (string, bool) {
+	if target, found := lookup[relative]; found {
+		return target, true
+	}
+	target, found := lookup[strings.TrimSuffix(relative, ".md")]
+	return target, found
 }
 
 // resolveWithBasePath resolves an @/ path and prefixes the base_url path.

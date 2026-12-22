@@ -248,8 +248,11 @@ func TestRenderInternalImageResolution(t *testing.T) {
 
 func TestResolveInternalPath(t *testing.T) {
 	lookup := PathLookup{
-		"posts/hello.md": "/posts/hello/",
-		"posts/hello":    "/posts/hello/",
+		"posts/hello.md":    "/posts/hello/",
+		"posts/hello":       "/posts/hello/",
+		"Travel Notes.md":   "/travel-notes/",
+		"Travel%20Notes.md": "/literal-percent/",
+		"FAQ?#.md":          "/faq/",
 	}
 
 	tests := []struct {
@@ -262,6 +265,10 @@ func TestResolveInternalPath(t *testing.T) {
 		{"/about/", "/about/"},
 		{"https://example.com", "https://example.com"},
 		{"@/missing.md", "@/missing.md"},
+		{"@/Travel%20Notes.md?source=docs#intro", "/travel-notes/?source=docs#intro"},
+		{"@/Travel Notes.md", "/travel-notes/"},
+		{"@/Travel%2520Notes.md", "/literal-percent/"},
+		{"@/FAQ%3F%23.md#intro", "/faq/#intro"},
 	}
 
 	for _, tt := range tests {
