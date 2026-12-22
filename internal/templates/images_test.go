@@ -38,6 +38,19 @@ func TestTemplateImageEmitsOnlyOnceAndIgnoresBuildOutputs(t *testing.T) {
 	stateImage := filepath.ToSlash(filepath.Join(safepath.PublicationStatePath(cfg.OutputDir), "next", "pending.png"))
 	write(stateImage)
 
+	previous := filepath.Join(root, "previous")
+	previousState := safepath.PublicationStatePath(previous)
+	write("previous/images/old.png")
+	write(filepath.ToSlash(filepath.Join(filepath.Base(previousState), "previous", "backup.png")))
+	for _, marker := range []string{
+		filepath.Join(previous, safepath.PublicationOutputMarker),
+		filepath.Join(previousState, "owner"),
+	} {
+		if err := os.WriteFile(marker, []byte(safepath.PublicationMarker), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	var emissions int
 	outputs := NewImageOutputs(func(path, _ string, body io.Reader) error {
 		emissions++
@@ -59,7 +72,10 @@ func TestTemplateImageEmitsOnlyOnceAndIgnoresBuildOutputs(t *testing.T) {
 	if err != nil || first != second {
 		t.Fatalf("repeated request got %q, want %q (%v)", second, first, err)
 	}
-	for _, source := range []string{"public/older.png", stateImage} {
+	for _, source := range []string{
+		"public/older.png", stateImage, "previous/images/old.png",
+		filepath.ToSlash(filepath.Join(filepath.Base(previousState), "previous", "backup.png")),
+	} {
 		got, err := resize(source, 2, 2, "png")
 		if err != nil || got != "/"+source {
 			t.Fatalf("expected fallback for generated input %q, got %q (%v)", source, got, err)

@@ -412,11 +412,8 @@ func readFileFunc(siteRoot string, cfg config.SiteConfig) func(string) (string, 
 		if outputErr != nil {
 			return "", fmt.Errorf("readFile resolve output dir: %w", outputErr)
 		}
-		for dir := fullPath; dir != absSiteRoot; {
-			dir = filepath.Dir(dir)
-			if dir != absSiteRoot && safepath.IsGeneratedPublicationDir(absSiteRoot, output, dir) {
-				return "", fmt.Errorf("readFile path %q is within generated publication output", path)
-			}
+		if inGeneratedOutput(absSiteRoot, output, fullPath) {
+			return "", fmt.Errorf("readFile path %q is within generated publication output", path)
 		}
 		data, err := safepath.ReadFile(absSiteRoot, fullPath)
 		if err != nil {
@@ -424,6 +421,21 @@ func readFileFunc(siteRoot string, cfg config.SiteConfig) func(string) (string, 
 		}
 		return string(data), nil
 	}
+}
+
+// inGeneratedOutput checks the ancestors of a source file under the site root.
+func inGeneratedOutput(siteRoot, output, file string) bool {
+	for file != siteRoot {
+		dir := filepath.Dir(file)
+		if dir == siteRoot || dir == file {
+			break
+		}
+		if safepath.IsGeneratedPublicationDir(siteRoot, output, dir) {
+			return true
+		}
+		file = dir
+	}
+	return false
 }
 
 func readFileAllowedRoots(absSiteRoot string, cfg config.SiteConfig) []string {

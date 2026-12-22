@@ -47,7 +47,6 @@ func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutpu
 	}
 	basePath := config.BasePath(cfg.BaseURL)
 	outputDir := filepath.Join(absRoot, cfg.OutputDir)
-	publicationDir := safepath.PublicationStatePath(outputDir)
 	roots := sync.OnceValue(func() []string {
 		staticDirs, _ := themes.StaticDirs(absRoot, cfg)
 		roots := append([]string{absRoot}, staticDirs...)
@@ -64,7 +63,7 @@ func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutpu
 		rel, ok := outputs.requests[req]
 		if !ok {
 			var err error
-			rel, err = outputs.resize(absRoot, roots(), outputDir, publicationDir, req, cfg.Pipeline.Images)
+			rel, err = outputs.resize(absRoot, roots(), outputDir, req, cfg.Pipeline.Images)
 			if err != nil {
 				return "", err
 			}
@@ -74,8 +73,8 @@ func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutpu
 	}
 }
 
-func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publicationDir string, req imageRequest, cfg config.ImageConfig) (string, error) {
-	data := readImageSource(root, roots, outputDir, publicationDir, req.path)
+func (outputs *ImageOutputs) resize(root string, roots []string, outputDir string, req imageRequest, cfg config.ImageConfig) (string, error) {
+	data := readImageSource(root, roots, outputDir, req.path)
 	header, sourceFormat, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || !pipeline.ValidDimensions(header.Width, header.Height) {
 		return req.path, nil
@@ -109,11 +108,10 @@ func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publ
 	return rel, nil
 }
 
-func readImageSource(siteRoot string, roots []string, outputDir, publicationDir, rel string) []byte {
-	generatedRoots := []string{outputDir, publicationDir}
+func readImageSource(siteRoot string, roots []string, outputDir, rel string) []byte {
 	for _, root := range roots {
 		candidate, err := safepath.Join(root, rel)
-		if err != nil || pathUnderAnyRoot(generatedRoots, candidate) {
+		if err != nil || inGeneratedOutput(siteRoot, outputDir, candidate) {
 			continue
 		}
 		file, err := safepath.OpenFile(siteRoot, candidate)
