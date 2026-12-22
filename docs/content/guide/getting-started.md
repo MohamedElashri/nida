@@ -26,7 +26,7 @@ curl -fsSL https://melashri.net/nida/install.sh | NIDA_INSTALL_DIR="$HOME/bin" s
 ```
 {{< /tab >}}
 {{< tab "Homebrew" >}}
-On macOS or Linux, the Homebrew formula installs a stable release.
+On macOS or Linux, the Homebrew formula tracks the newest stable release. Older version tags remain available as downloads.
 
 ```bash
 brew tap MohamedElashri/nida

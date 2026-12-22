@@ -30,6 +30,11 @@ All notable changes to Nida are documented here.
 * Use the site title as the Atom publisher when a feed needs an author and the site author is unset.
 * Keep pending preview rebuilds when another publication holds the lock, and detect when a config symlink chain resolves to a different file.
 * Check outbound HTTP and HTTPS links in section content and resolve links that omit their scheme against the configured site scheme.
+* Keep preview requests on a complete output tree during rebuilds, including rebuilds that change preview settings. Resume watching with polling if the Linux site root is moved or replaced.
+* Preserve escaped paths in fingerprinted HTML and validate the rewritten image URLs against the output plan.
+* Keep earlier published output and staging directories out of `resizeImage` source lookup.
+* Resolve percent-encoded `@/` content paths and check fragments against anchors on the rendered destination.
+* Keep older stable releases from replacing GitHub Latest or a newer Homebrew formula. Test the installer with real snapshot archives on Linux and macOS before publishing.
 
 ## [0.8.11] - 2026-12-18
 

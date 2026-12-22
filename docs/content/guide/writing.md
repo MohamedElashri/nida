@@ -66,6 +66,8 @@ heading_anchors = true
 
 Each heading then ends with `<a class="heading-anchor" href="#id" aria-hidden="true">#</a>`, which themes can style or reveal on hover.
 
+Link to a heading on another page with a content reference such as `[Install](@/guide/setup.md#install)`. Percent-encode spaces and other URL delimiters in source paths, for example `@/guide/Setup%20Notes.md#install`. `nida check` verifies that the rendered destination contains the anchor.
+
 ## Callouts {{< since "0.7.0" >}}
 
 Callouts use GitHub's alert syntax:

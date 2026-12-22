@@ -257,7 +257,7 @@ enabled = false
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `diagnostics.enabled` | boolean | `false` | Fail builds for broken `@/` internal links or local image URLs that have no file in the output plan. |
+| `diagnostics.enabled` | boolean | `false` | Fail builds for broken `@/` internal links, missing anchors on their destination pages, or local image URLs that have no file in the output plan. |
 
 ## Server
 

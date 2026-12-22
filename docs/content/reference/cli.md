@@ -124,9 +124,9 @@ Flags:
 
 Preview can serve existing output during the initial refresh when its publication marker matches the site root, selected base URL, and draft and future settings. Output from an older marker is refreshed before preview starts. Rebuilds reuse unchanged Markdown within the preview session and responsive image variants from the publication cache. Ctrl+C cancels the build and closes preview.
 
-With live reload enabled, HTML response lengths, byte ranges, and cache validation include the injected script. Other assets stream with caching disabled. A browser that connects after a rebuild refreshes if it is still displaying an earlier version. Visiting a base URL path such as `/blog` redirects to `/blog/` so relative links resolve correctly.
+Preview opens each requested file from a complete build during publication. With live reload enabled, HTML response lengths, byte ranges, and cache validation include the injected script. Other assets stream with caching disabled. A browser that connects after a rebuild refreshes if it is still displaying an earlier version. Visiting a base URL path such as `/blog` redirects to `/blog/` so relative links resolve correctly.
 
-On Linux, preview uses a shorter wait for completed writes and atomic saves. Files that stay open after a write still trigger a refresh.
+On Linux, preview uses a shorter wait for completed writes and atomic saves. Files that stay open after a write still trigger a refresh. If the site root moves or disappears, preview switches to polling for a replacement at the original path.
 
 ## Check
 
@@ -135,7 +135,7 @@ nida check ./my-site
 nida check --site ./my-site --external
 ```
 
-Plans the full site without writing output. It checks asset output paths, broken `@/` links, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output conflicts, including files whose names differ only by case or Unicode normalization. Validation errors exit with status 1. Unrecognized config keys produce warnings and allow validation to continue. Content [diagnostics](@/reference/config.md#diagnostics) run regardless of `diagnostics.enabled`.
+Plans the full site without writing output. It checks asset output paths, broken `@/` links and their anchor targets, missing local images and responsive image candidates in rendered pages, template errors, unknown shortcodes, and output conflicts, including files whose names differ only by case or Unicode normalization. Validation errors exit with status 1. Unrecognized config keys produce warnings and allow validation to continue. Content [diagnostics](@/reference/config.md#diagnostics) run regardless of `diagnostics.enabled`.
 
 Use root-relative or absolute image URLs in custom 404 pages so assets resolve from nested missing URLs.
 
