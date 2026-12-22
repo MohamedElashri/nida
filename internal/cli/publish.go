@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -109,9 +110,13 @@ func publishSite(command commandOptions, cfg config.SiteConfig, configPath strin
 		}
 	}
 	var signer *release.Signer
+	signContext := opts.Context
 	if command.signKey != "" {
+		if signContext == nil {
+			signContext = context.Background()
+		}
 		var err error
-		signer, err = release.OpenSigner(siteRoot, command.signKey, cfg.BaseURL, command.sourceRevision)
+		signer, err = release.OpenSigner(signContext, siteRoot, command.signKey, cfg.BaseURL, command.sourceRevision)
 		if err != nil {
 			return buildResult{}, fmt.Errorf("prepare signed release: %w", err)
 		}
@@ -150,7 +155,7 @@ func publishSite(command commandOptions, cfg config.SiteConfig, configPath strin
 			return err
 		}
 		if signer != nil {
-			result.releaseID, err = plan.SignRelease(signer)
+			result.releaseID, err = plan.SignRelease(signContext, signer)
 			if err != nil {
 				return fmt.Errorf("stage signed release: %w", err)
 			}

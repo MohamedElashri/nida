@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - "docs/**"
+      - "internal/cli/cli.go"
+      - "internal/cli/publish.go"
+      - "internal/cli/release.go"
+      - "internal/output/plan.go"
       - "internal/release/**"
       - "CHANGELOG.md"
       - "scripts/generate_release_notes.go"
@@ -17,6 +21,7 @@ permissions:
 
 env:
   DOCS_URL: https://melashri.net/nida/
+  DOCS_PGP_FINGERPRINT: ${{ vars.NIDA_DOCS_PGP_FINGERPRINT }}
 
 concurrency:
   group: pages
@@ -61,14 +66,18 @@ jobs:
         id: signed-build
         shell: bash
         env:
-          NIDA_DOCS_SIGNING_KEY: ${{ secrets.NIDA_DOCS_SIGNING_KEY }}
+          NIDA_DOCS_PGP_KEY: ${{ secrets.NIDA_DOCS_PGP_KEY }}
         run: |
-          if [[ -z "$NIDA_DOCS_SIGNING_KEY" ]]; then
-            echo "::error::Set NIDA_DOCS_SIGNING_KEY in the docs-signing environment."
+          if [[ -z "$NIDA_DOCS_PGP_KEY" ]]; then
+            echo "::error::Set NIDA_DOCS_PGP_KEY in the docs-signing environment."
             exit 1
           fi
-          if [[ ! -s docs/publisher.pub.pem ]]; then
-            echo "::error::Add the matching public key at docs/publisher.pub.pem."
+          if [[ -z "$DOCS_PGP_FINGERPRINT" ]]; then
+            echo "::error::Set the NIDA_DOCS_PGP_FINGERPRINT repository variable."
+            exit 1
+          fi
+          if [[ ! -s docs/publisher.pub.asc ]]; then
+            echo "::error::Add the matching OpenPGP public key at docs/publisher.pub.asc."
             exit 1
           fi
 
@@ -77,16 +86,19 @@ jobs:
             echo "::error::The workflow already found $signed_data, which it uses for signed builds."
             exit 1
           fi
-          key=$(umask 077; mktemp "$RUNNER_TEMP/nida-docs-key.XXXXXX")
-          trap 'rm -f -- "$key" "$signed_data"' EXIT
-          printf '%s\n' "$NIDA_DOCS_SIGNING_KEY" > "$key"
-          unset NIDA_DOCS_SIGNING_KEY
+          export -n NIDA_DOCS_PGP_KEY
+          keyrings=$(mktemp -d "$RUNNER_TEMP/nida-pgp.XXXXXX")
+          trap 'gpgconf --homedir "$keyrings/sign" --kill gpg-agent || true; rm -rf -- "$keyrings"; rm -f -- "$signed_data"' EXIT
+          mkdir -m 700 -- "$keyrings/sign" "$keyrings/verify"
+          printf '%s\n' "$NIDA_DOCS_PGP_KEY" | gpg --homedir "$keyrings/sign" --batch --import
+          unset NIDA_DOCS_PGP_KEY
+          gpg --homedir "$keyrings/verify" --batch --import docs/publisher.pub.asc
           printf 'signed = true\n' > "$signed_data"
 
-          "$RUNNER_TEMP/nida" build --site ./docs --sign-key "$key" --source-revision "$GITHUB_SHA"
+          GNUPGHOME="$keyrings/sign" "$RUNNER_TEMP/nida" build --site ./docs --sign-key "$DOCS_PGP_FINGERPRINT" --source-revision "$GITHUB_SHA"
           digest=$(sha256sum docs/public/nida-release.json)
           release_id=${digest%% *}
-          "$RUNNER_TEMP/nida" verify --key docs/publisher.pub.pem --base-url "$DOCS_URL" --release "$release_id" ./docs/public
+          GNUPGHOME="$keyrings/verify" "$RUNNER_TEMP/nida" verify --key "$DOCS_PGP_FINGERPRINT" --base-url "$DOCS_URL" --release "$release_id" ./docs/public
           printf 'release_id=%s\n' "$release_id" >> "$GITHUB_OUTPUT"
 
       - name: Upload GitHub Pages artifact
@@ -130,9 +142,13 @@ jobs:
         env:
           RELEASE_ID: ${{ needs.build.outputs.release_id }}
         run: |
+          GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/nida-pgp.XXXXXX")
+          export GNUPGHOME
+          trap 'rm -rf -- "$GNUPGHOME"' EXIT
+          gpg --batch --import docs/publisher.pub.asc
           go build -o "$RUNNER_TEMP/nida" ./cmd/nida
           for attempt in 1 2 3; do
-            if "$RUNNER_TEMP/nida" verify --key docs/publisher.pub.pem --release "$RELEASE_ID" "$DOCS_URL"; then
+            if "$RUNNER_TEMP/nida" verify --key "$DOCS_PGP_FINGERPRINT" --release "$RELEASE_ID" "$DOCS_URL"; then
               exit 0
             fi
             if [[ "$attempt" != 3 ]]; then

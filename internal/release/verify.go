@@ -2,8 +2,6 @@ package release
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +24,7 @@ type Verified struct {
 }
 
 // VerifyDirectory checks the full local file inventory against a signed release.
-func VerifyDirectory(dir, siteURL, expectedID string, key ed25519.PublicKey) (Verified, error) {
+func VerifyDirectory(ctx context.Context, dir, siteURL, expectedID, fingerprint string) (Verified, error) {
 	site, err := parseSiteURL(siteURL)
 	if err != nil {
 		return Verified{}, err
@@ -39,7 +37,7 @@ func VerifyDirectory(dir, siteURL, expectedID string, key ed25519.PublicKey) (Ve
 	open := func(name string) (io.ReadCloser, error) {
 		return safepath.OpenAt(root, filepath.FromSlash(name))
 	}
-	result, names, err := verify(site.String(), expectedID, key, open)
+	result, names, err := verify(ctx, site.String(), expectedID, fingerprint, open)
 	if err != nil {
 		return Verified{}, err
 	}
@@ -55,7 +53,7 @@ func VerifyDirectory(dir, siteURL, expectedID string, key ed25519.PublicKey) (Ve
 
 // VerifyURL checks the signed files served by an HTTPS site. HTTP does not
 // expose an inventory of other server paths.
-func VerifyURL(ctx context.Context, siteURL, expectedID string, key ed25519.PublicKey, client *http.Client) (Verified, error) {
+func VerifyURL(ctx context.Context, siteURL, expectedID, fingerprint string, client *http.Client) (Verified, error) {
 	site, err := parseSiteURL(siteURL)
 	if err != nil {
 		return Verified{}, err
@@ -84,13 +82,17 @@ func VerifyURL(ctx context.Context, siteURL, expectedID string, key ed25519.Publ
 		}
 		return resp.Body, nil
 	}
-	result, _, err := verify(site.String(), expectedID, key, open)
+	result, _, err := verify(ctx, site.String(), expectedID, fingerprint, open)
 	return result, err
 }
 
-func verify(site, expectedID string, key ed25519.PublicKey, open func(string) (io.ReadCloser, error)) (Verified, []string, error) {
+func verify(ctx context.Context, site, expectedID, fingerprint string, open func(string) (io.ReadCloser, error)) (Verified, []string, error) {
 	if expectedID != "" && !isHex(expectedID, 64) {
 		return Verified{}, nil, errors.New("expected release ID must be a lowercase SHA-256 digest")
+	}
+	key, err := openPGPKey(fingerprint)
+	if err != nil {
+		return Verified{}, nil, err
 	}
 	read := func(name string, limit int64) ([]byte, error) {
 		in, err := open(name)
@@ -108,13 +110,12 @@ func verify(site, expectedID string, key ed25519.PublicKey, open func(string) (i
 	if err != nil {
 		return Verified{}, nil, err
 	}
-	encoded, err := read(SignaturePath, 128)
+	signature, err := read(SignaturePath, maxSignatureSize)
 	if err != nil {
 		return Verified{}, nil, err
 	}
-	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(encoded)))
-	if err != nil || !ed25519.Verify(key, signedMessage(body), sig) {
-		return Verified{}, nil, errors.New("release signature is invalid for the supplied public key")
+	if err := key.verify(ctx, body, signature); err != nil {
+		return Verified{}, nil, err
 	}
 	var m manifest
 	if err := json.Unmarshal(body, &m); err != nil {

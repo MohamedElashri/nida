@@ -132,7 +132,7 @@ func (p *Plan) Emit(relativePath, source string, body io.Reader) error {
 }
 
 // SignRelease adds proof for the final bytes after all output producers finish.
-func (p *Plan) SignRelease(signer *release.Signer) (string, error) {
+func (p *Plan) SignRelease(ctx context.Context, signer *release.Signer) (string, error) {
 	page, err := signer.InformationPage()
 	if err != nil {
 		return "", err
@@ -140,7 +140,7 @@ func (p *Plan) SignRelease(signer *release.Signer) (string, error) {
 	if err := p.Emit(release.InformationPath, "release information page", bytes.NewReader(page)); err != nil {
 		return "", err
 	}
-	body, signature, id, err := signer.Sign(p.stage)
+	body, signature, id, err := signer.Sign(ctx, p.stage)
 	if err != nil {
 		return "", err
 	}

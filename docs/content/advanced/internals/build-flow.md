@@ -28,8 +28,7 @@ flowchart LR
 | `init` | Writes the example site from `internal/scaffold`. |
 | `new` | Creates content from an archetype with `internal/archetype`. |
 | `build` | Runs the full build and writes output. |
-| `keygen` (experimental) | Creates an Ed25519 signing key and prints its public key. |
-| `verify` (experimental) | Checks a signed local or deployed site release against a supplied public key. |
+| `verify` (experimental) | Checks a signed local or deployed site release against a trusted OpenPGP fingerprint. |
 | `check` | Runs the build up to the write plan, with diagnostics forced on, and writes nothing. |
 | `serve` | Builds, serves, watches, and rebuilds. |
 | `migrate` | Converts a supported source site and can validate the result with the same plan as `check`. |
@@ -46,7 +45,7 @@ Flags shared by commands are registered by `addSiteFlags` (`--site`, `--config`)
 3. `render.RenderSiteWithImages` loads templates and data files, then renders sections, content pages (in parallel), taxonomy pages, and the 404 page. Shortcodes and layouts send generated image derivatives to the plan as they render.
 4. `emitSite` claims rendered page paths, then stages static assets and builds the fingerprint manifest. It rewrites matching references in static HTML in staging and in rendered pages before writing them.
 5. Generated artifacts and bundle resources claim paths in the same plan. Image diagnostics, when enabled, check the completed plan.
-6. With the experimental `--sign-key` flag, the build stages the release information page, then hashes the final staged files. The information page, manifest, and signature claim their output paths through the same plan.
+6. With the experimental `--sign-key` flag, the build stages the release information page, hashes the final staged files, and uses GnuPG to sign the manifest with the selected OpenPGP key. The information page, manifest, and signature claim their output paths through the same plan.
 7. A successful build replaces the output directory. A publication lock serializes writers, and the sibling journal lets the next build recover from an interruption.
 
 `runBuild` prints the page and route counts and the elapsed time. The returned `buildResult` holds the config, config path, `site.State`, and rendered pages; serve mode keeps it as the baseline for rebuilds.

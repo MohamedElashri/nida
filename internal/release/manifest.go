@@ -2,13 +2,10 @@
 package release
 
 import (
-	"bufio"
-	"crypto/ed25519"
+	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -30,14 +27,12 @@ const (
 	SignaturePath   = "nida-release.sig"
 	manifestVersion = 1
 	maxManifestSize = 16 << 20
-	signatureDomain = "nida static site release v1\n"
 )
 
 type Signer struct {
-	key            ed25519.PrivateKey
-	site           string
-	revision       string
-	keyBytesDigest string
+	key      pgpKey
+	site     string
+	revision string
 }
 
 type manifest struct {
@@ -53,7 +48,7 @@ type file struct {
 	SHA256 string `json:"sha256"`
 }
 
-func (s *Signer) Sign(root *os.Root) (body, signature []byte, id string, err error) {
+func (s *Signer) Sign(ctx context.Context, root *os.Root) (body, signature []byte, id string, err error) {
 	files, err := listFiles(root)
 	if err != nil {
 		return nil, nil, "", err
@@ -62,14 +57,12 @@ func (s *Signer) Sign(root *os.Root) (body, signature []byte, id string, err err
 		return nil, nil, "", errors.New("site release must contain a homepage (index.html)")
 	}
 	m := manifest{Version: manifestVersion, Site: s.site, SourceRevision: s.revision, Files: make([]file, 0, len(files))}
-	input := bufio.NewReaderSize(nil, maxKeyFileSize)
 	for _, name := range files {
 		in, err := safepath.OpenAt(root, filepath.FromSlash(name))
 		if err != nil {
 			return nil, nil, "", err
 		}
-		input.Reset(in)
-		digest, size, hashErr := s.hashOutputFile(input)
+		digest, size, hashErr := hashFile(in)
 		if err := errors.Join(hashErr, in.Close()); err != nil {
 			return nil, nil, "", fmt.Errorf("hash release file %q: %w", name, err)
 		}
@@ -83,35 +76,11 @@ func (s *Signer) Sign(root *os.Root) (body, signature []byte, id string, err err
 	if len(body) > maxManifestSize {
 		return nil, nil, "", errors.New("release manifest exceeds 16 MiB")
 	}
-	sig := ed25519.Sign(s.key, signedMessage(body))
-	return body, []byte(base64.StdEncoding.EncodeToString(sig) + "\n"), sha256Hex(body), nil
-}
-
-func (s *Signer) hashOutputFile(in *bufio.Reader) (string, int64, error) {
-	// Inspect up to one key file's worth of bytes without reading a file twice.
-	data, err := in.Peek(maxKeyFileSize)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", 0, err
+	signature, err = s.key.sign(ctx, body)
+	if err != nil {
+		return nil, nil, "", err
 	}
-	for len(data) > 0 {
-		block, rest := pem.Decode(data)
-		if block == nil {
-			break
-		}
-		if block.Type == "PRIVATE KEY" && sha256Hex(block.Bytes) == s.keyBytesDigest {
-			return "", 0, errors.New("output contains the signing key")
-		}
-		data = rest
-	}
-	digest, size, err := hashFile(in)
-	if err == nil && digest == s.keyBytesDigest {
-		return "", 0, errors.New("output contains the signing key")
-	}
-	return digest, size, err
-}
-
-func signedMessage(body []byte) []byte {
-	return append([]byte(signatureDomain), body...)
+	return body, signature, sha256Hex(body), nil
 }
 
 func sha256Hex(body []byte) string {

@@ -2,7 +2,6 @@ package release
 
 import (
 	"bytes"
-	"crypto/x509"
 	_ "embed"
 	"html/template"
 	"strings"
@@ -20,18 +19,14 @@ func (s *Signer) InformationURL() string {
 }
 
 func (s *Signer) InformationPage() ([]byte, error) {
-	publicKey, err := x509.MarshalPKIXPublicKey(s.key.Public())
-	if err != nil {
-		return nil, err
-	}
 	data := struct {
 		Site, Revision, Fingerprint, VerifyCommand, Manifest, Signature string
 	}{
 		Site:        s.site,
 		Revision:    s.revision,
-		Fingerprint: sha256Hex(publicKey),
+		Fingerprint: s.key.fingerprint,
 		// Quote the URL as one POSIX shell argument before HTML escaping.
-		VerifyCommand: "nida verify --key publisher.pub.pem '" + strings.ReplaceAll(s.site, "'", "'\"'\"'") + "'",
+		VerifyCommand: "nida verify --key " + s.key.fingerprint + " '" + strings.ReplaceAll(s.site, "'", "'\"'\"'") + "'",
 		Manifest:      ManifestPath,
 		Signature:     SignaturePath,
 	}

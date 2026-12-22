@@ -103,8 +103,6 @@ func run(stdout, stderr io.Writer, args []string) int {
 			return writeCommandError(stderr, err)
 		}
 		return runBuild(stdout, stderr, opts)
-	case "keygen":
-		return runKeygen(stdout, stderr, args[1:])
 	case "verify":
 		return runVerify(stdout, stderr, args[1:])
 	case "serve":
@@ -256,9 +254,9 @@ func parseBuildFlags(args []string) (commandOptions, error) {
 	opts := commandOptions{}
 	addSiteFlags(fs, &opts)
 	fs.BoolVar(&opts.compileSass, "compile-sass", false, "run the local Sass compiler for trusted site input")
-	fs.Func("sign-key", "sign the build with an Ed25519 private key", func(value string) error {
+	fs.Func("sign-key", "sign the build with an OpenPGP primary key fingerprint", func(value string) error {
 		if value == "" {
-			return errors.New("signing key path is required")
+			return errors.New("signing key fingerprint is required")
 		}
 		opts.signKey = value
 		return nil
@@ -565,10 +563,9 @@ func writeUsage(w io.Writer) {
   nida init [PATH]
   nida new [-s PATH] [--site PATH] [-c PATH] [--config PATH] CONTENT_PATH
   nida serve [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [-p PORT] [--port PORT] [--compile-sass]
-  nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [--compile-sass] [--sign-key FILE [--source-revision COMMIT]]
-  nida keygen PRIVATE_KEY
-  nida verify --key PUBLIC_KEY [--release SHA256] HTTPS_URL
-  nida verify --key PUBLIC_KEY [--release SHA256] --base-url HTTPS_URL DIRECTORY
+  nida build [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--base-url URL] [-o DIR] [--output DIR] [--compile-sass] [--sign-key FINGERPRINT [--source-revision COMMIT]]
+  nida verify --key FINGERPRINT [--release SHA256] HTTPS_URL
+  nida verify --key FINGERPRINT [--release SHA256] --base-url HTTPS_URL DIRECTORY
   nida check [PATH] [-s PATH] [--site PATH] [-c PATH] [--config PATH] [-d] [--drafts] [-f] [--future] [--external [--allow-private-links]] [--compile-sass]
   nida migrate [--from NAME] [--urls keep|redirect] [-n] [--dry-run] [--no-check] [--compile-sass] SOURCE DEST
   nida version
@@ -578,8 +575,7 @@ Commands:
   new     Create a content file from an archetype, e.g. posts/my-post.md
   serve   Build, watch, and serve the local site
   build   Build the site into the configured output directory
-  keygen  Create a private signing key and print its public key
-  verify  Verify a signed site release against a trusted public key
+  verify  Verify a signed site release against a trusted OpenPGP fingerprint
   check   Validate config, content, links, and templates without writing output
   migrate Convert a Hugo, Jekyll, Zola, Eleventy, or Pelican site into a new Nida site
   version Show nida build and version information
@@ -587,7 +583,7 @@ Commands:
 serve, build, and check use the current directory as the site root unless
 a PATH argument or --site is given. Flags may come before or after PATH.
 
-Signed site releases are experimental (--sign-key, --source-revision, keygen, verify).
+Signed site releases are experimental (--sign-key, --source-revision, verify).
 `)
 }
 

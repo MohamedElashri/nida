@@ -2,6 +2,11 @@
 
 All notable changes to Nida are documented here.
 
+## [Unreleased]
+
+### Changed
+* Replace experimental PEM site signing with OpenPGP signing through GnuPG. Pass an existing key's full primary fingerprint to `nida build --sign-key` and `nida verify --key`. The `nida keygen` command has been removed. Rebuild and sign again to migrate a PEM-signed release.
+
 ## [0.8.11] - 2026-12-18
 
 ### Added

@@ -86,7 +86,10 @@ jobs:
         run: go run ./scripts/vendorgoja -check
 
       - name: Run tests
-        run: go test ./...
+        run: |
+          command -v gpg
+          command -v gpgconf
+          go test ./...
 
       - name: Build example site
         run: go run ./cmd/nida build --site ./example-site

@@ -2,9 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/pem"
 	"html"
 	"os"
 	"path/filepath"
@@ -14,13 +11,19 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/output"
 	"github.com/MohamedElashri/nida/internal/release"
+	"github.com/MohamedElashri/nida/internal/testgpg"
 )
 
 func TestSignedSiteRelease(t *testing.T) {
 	root := t.TempDir()
 	siteRoot := filepath.Join(root, "site")
-	key := filepath.Join(root, "signing.pem")
-	public := filepath.Join(root, "publisher.pem")
+	signingHome := testgpg.NewHome(t)
+	key := testgpg.GenerateKey(t, "publisher@example.invalid")
+	unrelated := testgpg.GenerateKey(t, "unrelated@example.invalid")
+	publicKeys := testgpg.Run(t, nil, "--export", key, unrelated)
+	verifyHome := testgpg.NewHome(t)
+	testgpg.Run(t, publicKeys, "--import")
+	t.Setenv("GNUPGHOME", signingHome)
 	const siteURL = "https://example.com/nida/"
 	const revision = "0123456789abcdef0123456789abcdef01234567"
 
@@ -32,7 +35,7 @@ func TestSignedSiteRelease(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("run %q: %s", args, stderr.String())
 			}
-			signed := args[0] == "keygen" || args[0] == "verify" || slices.Contains(args, "--sign-key")
+			signed := args[0] == "verify" || slices.Contains(args, "--sign-key")
 			if strings.Contains(stderr.String(), "signed site releases are experimental") != signed {
 				t.Fatalf("run %q: unexpected experimental notice in stderr %q", args, stderr.String())
 			}
@@ -50,25 +53,29 @@ func TestSignedSiteRelease(t *testing.T) {
 	if got := invoke("", "help"); !strings.Contains(got, "Signed site releases are experimental") {
 		t.Fatalf("missing experimental status in help: %s", got)
 	}
+	invoke(`unknown command "keygen"`, "keygen")
 	invoke("", "init", siteRoot)
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", "")
 	invoke("", "build", siteRoot, "--base-url", siteURL)
-	publicPEM := invoke("", "keygen", key)
-	if !strings.HasPrefix(publicPEM, "-----BEGIN PUBLIC KEY-----\n") {
-		t.Fatalf("keygen stdout did not start with the public key: %q", publicPEM)
-	}
-	write(public, publicPEM)
-	invoke("exist", "keygen", key)
-	insideKey := filepath.Join(siteRoot, "static", "signing.pem")
-	invoke("", "keygen", insideKey)
-	invoke("outside the site root", "build", siteRoot, "--base-url", siteURL, "--sign-key", insideKey)
-	if err := os.Remove(insideKey); err != nil {
+	invoke("require GnuPG", "build", siteRoot, "--base-url", siteURL, "--sign-key", key)
+	t.Setenv("PATH", path)
+	insideHome := filepath.Join(siteRoot, "static", "gnupg")
+	if err := os.Mkdir(insideHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	invoke("signing key path is required", "build", siteRoot, "--sign-key=")
+	t.Setenv("GNUPGHOME", insideHome)
+	invoke("outside the site root", "build", siteRoot, "--base-url", siteURL, "--sign-key", key)
+	t.Setenv("GNUPGHOME", signingHome)
+	if err := os.Remove(insideHome); err != nil {
+		t.Fatal(err)
+	}
+	invoke("signing key fingerprint is required", "build", siteRoot, "--sign-key=")
+	invoke("full OpenPGP primary key fingerprint", "build", siteRoot, "--base-url", siteURL, "--sign-key", "publisher.pem")
 
 	build := []string{"build", siteRoot, "--base-url", siteURL, "--sign-key", key, "--source-revision", revision}
 	outputDir := filepath.Join(siteRoot, "public")
-	verify := []string{"verify", outputDir, "--base-url", siteURL, "--key", public}
+	verify := []string{"verify", outputDir, "--base-url", siteURL, "--key", strings.ToLower(key)}
 	buildSummary := invoke("", build...)
 	if !strings.Contains(buildSummary, "Release information "+siteURL+"trust.html\n") {
 		t.Fatal("signed build did not print the information page URL")
@@ -78,9 +85,15 @@ func TestSignedSiteRelease(t *testing.T) {
 	if !found || len(id) != 64 {
 		t.Fatalf("invalid release ID %q", id)
 	}
+	t.Setenv("GNUPGHOME", verifyHome)
+	manifestPath := filepath.Join(outputDir, release.ManifestPath)
+	testgpg.Run(t, nil, "--verify", filepath.Join(outputDir, release.SignaturePath), manifestPath)
 	if got := invoke("", append(verify, "--release", id)...); !strings.Contains(got, "Declared source revision "+revision) {
 		t.Fatalf("missing source revision: %s", got)
 	}
+	invoke("sign release with GnuPG", build...)
+	invoke("", append(verify, "--release", id)...)
+	t.Setenv("GNUPGHOME", signingHome)
 	if got := invoke("", build...); !strings.Contains(got, id) {
 		t.Fatalf("identical build changed release ID from %s: %s", id, got)
 	}
@@ -90,16 +103,11 @@ func TestSignedSiteRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicBlock, _ := pem.Decode([]byte(publicPEM))
-	if publicBlock == nil {
-		t.Fatal("keygen did not print a public PEM key")
-	}
-	fingerprint := sha256.Sum256(publicBlock.Bytes)
 	for _, want := range []string{
 		`href="` + release.ManifestPath + `"`,
 		`href="` + release.SignaturePath + `"`,
-		hex.EncodeToString(fingerprint[:]),
-		"nida verify --key publisher.pub.pem '" + siteURL + "'",
+		key,
+		"nida verify --key " + key + " '" + siteURL + "'",
 		revision,
 	} {
 		if !strings.Contains(html.UnescapeString(string(infoPage)), want) {
@@ -110,9 +118,15 @@ func TestSignedSiteRelease(t *testing.T) {
 	invoke(`verify "`+release.InformationPath+`": content differs`, verify...)
 	write(infoPath, string(infoPage))
 
-	unrelated := filepath.Join(root, "unrelated.pem")
-	write(unrelated, invoke("", "keygen", filepath.Join(root, "unrelated-private.pem")))
 	invoke("signature is invalid", append(verify, "--key", unrelated)...)
+	invoke("full OpenPGP primary key fingerprint", append(verify, "--key", "publisher.pub.pem")...)
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(manifestPath, strings.ReplaceAll(string(manifest), "\n", "\r\n"))
+	invoke("signature is invalid", verify...)
+	write(manifestPath, string(manifest))
 	invoke("release was signed for", append(verify, "--base-url", "https://example.com/elsewhere/")...)
 
 	// A second release signed by the same key can pass only the unpinned check.
@@ -143,31 +157,13 @@ func TestSignedSiteRelease(t *testing.T) {
 	for _, artifact := range []struct{ name, producer string }{
 		{release.InformationPath, "release information page"},
 		{release.ManifestPath, "signed release manifest"},
+		{release.SignaturePath, "release signature"},
 	} {
 		collision := filepath.Join(siteRoot, "static", artifact.name)
 		write(collision, "reserved")
 		invoke(artifact.producer, build...)
 		invoke("", append(verify, "--release", id)...)
 		if err := os.Remove(collision); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	keyContents, err := os.ReadFile(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyBlock, _ := pem.Decode(keyContents)
-	if keyBlock == nil {
-		t.Fatal("keygen did not write a PEM key")
-	}
-	windowsPEM := bytes.ReplaceAll(keyContents, []byte("\n"), []byte("\r\n"))
-	for _, contents := range [][]byte{keyContents, keyBlock.Bytes, windowsPEM} {
-		copiedKey := filepath.Join(siteRoot, "static", "copied-key.txt")
-		write(copiedKey, string(contents))
-		invoke("contains the signing key", build...)
-		invoke("", append(verify, "--release", id)...)
-		if err := os.Remove(copiedKey); err != nil {
 			t.Fatal(err)
 		}
 	}

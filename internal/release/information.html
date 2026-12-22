@@ -20,7 +20,7 @@
     <dl>
       <dt>Site</dt>
       <dd><a href="{{ .Site }}">{{ .Site }}</a></dd>
-      <dt>Publisher key fingerprint (SHA-256)</dt>
+      <dt>Publisher OpenPGP key fingerprint</dt>
       <dd><code>{{ .Fingerprint }}</code></dd>
       {{ if .Revision }}
       <dt>Declared source revision</dt>
@@ -28,7 +28,7 @@
       {{ end }}
     </dl>
     <h2>Verify this release</h2>
-    <p>Get the publisher's public key through a source you already trust, such as their known repository. Save it as <code>publisher.pub.pem</code> and run this command in a POSIX shell.</p>
+    <p>Get the publisher's public key and fingerprint through a source you already trust, such as their known repository. Import the public key with <code>gpg --import</code> and verify with the fingerprint from that source.</p>
     <pre><code>{{ .VerifyCommand }}</code></pre>
     <p>Use <code>--release SHA256</code> with a release ID from that trusted source to require a specific release.</p>
     <ul>

@@ -24,17 +24,17 @@ nida check --site ./my-site
 
 Sign a production build so readers can check whether its HTML and assets match a release approved by a publisher they trust.
 
-### 1. Create a publisher key
+### 1. Choose a publisher key
 
-Generate the key pair once.
+Install GnuPG and use a signing-capable OpenPGP key from your existing keyring. Make sure `gpg` and `gpgconf` are on your `PATH`. Run `gpg --list-secret-keys --with-fingerprint` to find its full primary fingerprint.
+
+Nida uses the default keyring in the active GnuPG home, which you can select with `GNUPGHOME`. It skips `gpg.conf` to keep its signing and verification options consistent.
 
 ```bash
-mkdir -p ../nida-signing
-nida keygen ../nida-signing/publisher.pem > publisher.pub.pem
+gpg --armor --export FINGERPRINT > publisher.pub.asc
 ```
 
-- Keep the private key (`publisher.pem`) outside the site root and out of version control. Give only trusted release jobs access.
-- Share the public key (`publisher.pub.pem`) through a channel readers already trust, such as your known source repository or an institutional directory.
+Share the public key and its fingerprint through a channel readers already trust, such as your known source repository or an institutional directory. Keep your GnuPG home outside the site source and output directories.
 
 ### 2. Build and deploy
 
@@ -42,8 +42,10 @@ Use your site's production HTTPS URL, including its base path.
 
 ```bash
 nida build ./my-site --base-url https://example.com/nida/ \
-  --sign-key ../nida-signing/publisher.pem
+  --sign-key FINGERPRINT
 ```
+
+GnuPG handles any passphrase prompt. If you use terminal pinentry, set `GPG_TTY` with `export GPG_TTY="$(tty)"` in your shell.
 
 Upload the entire output directory (`./my-site/public` by default).
 
@@ -51,7 +53,7 @@ Upload the entire output directory (`./my-site/public` by default).
 | --- | --- |
 | `trust.html` | Signed information page with the site URL, key fingerprint, and verification instructions |
 | `nida-release.json` | Site URL, file list, and each file's size and SHA-256 digest |
-| `nida-release.sig` | Ed25519 signature of the manifest |
+| `nida-release.sig` | Detached OpenPGP signature of the manifest |
 
 The build prints the address of the information page, for example `https://example.com/nida/trust.html`. Link to it from your site so visitors can find the instructions.
 
@@ -59,10 +61,11 @@ Keep host minification and content injection disabled for signed files so the ho
 
 ### 3. Verify
 
-Use a trusted copy of `publisher.pub.pem` to check the deployed files.
+Import the publisher's public key and use the full fingerprint you obtained through a trusted channel to check the deployed files.
 
 ```bash
-nida verify --key publisher.pub.pem https://example.com/nida/
+gpg --import publisher.pub.asc
+nida verify --key FINGERPRINT https://example.com/nida/
 ```
 
 To check the output before uploading or require a specific release ID, see the [verify command](@/reference/cli.md#verify).
@@ -201,13 +204,16 @@ The Nida Pages workflow signs the production build on `main`, verifies it before
 
 Maintainer setup before enabling the workflow on `main`:
 
-1. Use a dedicated Ed25519 key for the docs. In GitHub, create the `docs-signing` environment, restrict deployments to the `main` branch, and set its `NIDA_DOCS_SIGNING_KEY` secret to the private PEM.
-2. Add the matching public PEM at `docs/publisher.pub.pem` in the source repository. The workflow requires both values for a production deployment.
+1. Use a dedicated OpenPGP signing key that GnuPG can unlock without prompting in CI. In GitHub, create the `docs-signing` environment, restrict deployments to the `main` branch, and set its `NIDA_DOCS_PGP_KEY` secret to the armored private key.
+2. Set the `NIDA_DOCS_PGP_FINGERPRINT` repository variable to the full primary fingerprint so both jobs can use it.
+3. Add the matching armored public key at `docs/publisher.pub.asc` in the source repository. Supply all three values before the first deployment with OpenPGP signing.
 
-To verify from a trusted checkout of the Nida repository, run:
+From a trusted checkout of the Nida repository, inspect the public key for its full primary fingerprint, then verify the deployed site.
 
 ```bash
-go run ./cmd/nida verify --key docs/publisher.pub.pem https://melashri.net/nida/
+gpg --show-keys --with-fingerprint docs/publisher.pub.asc
+gpg --import docs/publisher.pub.asc
+go run ./cmd/nida verify --key FINGERPRINT https://melashri.net/nida/
 ```
 
 Local builds, previews, and ordinary CI checks can run without the signing setup.
