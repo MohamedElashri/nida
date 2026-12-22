@@ -13,7 +13,7 @@ import (
 func TestCheckReportsBrokenInternalLink(t *testing.T) {
 	page := diagnosticPage("posts/hello.md", `[Missing](@/posts/missing.md)`)
 
-	err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
+	_, err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
 	if err == nil {
 		t.Fatal("expected diagnostics error")
 	}
@@ -28,7 +28,7 @@ func TestCheckIncludesDraftMarkedSection(t *testing.T) {
 		BodyMarkdown: `[Missing](@/posts/missing.md)`,
 		Draft:        true,
 	}
-	err := Check(testConfig(), nil, []content.Section{section}, markdown.PathLookup{})
+	_, err := Check(testConfig(), nil, []content.Section{section}, markdown.PathLookup{})
 	if err == nil || !strings.Contains(err.Error(), `posts/_index.md: broken internal link "@/posts/missing.md"`) {
 		t.Fatalf("expected broken internal link on the published section, got %v", err)
 	}
@@ -37,25 +37,36 @@ func TestCheckIncludesDraftMarkedSection(t *testing.T) {
 func TestCheckIgnoresInternalLinkInsideCodeBlock(t *testing.T) {
 	page := diagnosticPage("posts/hello.md", "```md\n[Missing](@/posts/missing.md)\n```\n")
 
-	err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
+	_, err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
 	if err != nil {
 		t.Fatalf("expected no diagnostics error, got %v", err)
 	}
 }
 
-func TestCheckAcceptsInternalLinkWithFragment(t *testing.T) {
-	page := diagnosticPage("posts/hello.md", `[About](@/pages/about.md#team)`)
+func TestCheckValidatesInternalLinkFragments(t *testing.T) {
+	page := diagnosticPage("posts/hello.md", `
+[About](@/pages/about.md?q=1#t%C3%A9am)
+[Named](@/pages/about.md#old)
+[Top](@/pages/about.md#Top)
+[Text](@/pages/about.md#:~:text=About)
+[Missing](@/pages/about.md#hidden)
+`)
 	lookup := markdown.PathLookup{"pages/about.md": "/pages/about/"}
-
-	err := Check(testConfig(), []content.Page{page}, nil, lookup)
+	links, err := Check(testConfig(), []content.Page{page}, nil, lookup)
 	if err != nil {
 		t.Fatalf("expected no diagnostics error, got %v", err)
+	}
+	rendered := map[string]string{"/pages/about/": `<h2 id="t&#233;am">About</h2><a name="old"></a><template><p id="hidden">Hidden</p></template>`}
+	err = CheckFragments(links, rendered)
+	report, ok := err.(Error)
+	if !ok || len(report.Issues) != 1 || !strings.Contains(report.Issues[0].Message, `fragment "hidden" not found`) {
+		t.Fatalf("expected only the inactive anchor to fail, got %v", err)
 	}
 }
 
 func TestCheckReportsBrokenReferenceStyleImage(t *testing.T) {
 	page := diagnosticPage("posts/hello.md", "![Missing][photo]\n\n[photo]: <@/posts/missing.md>\n")
-	err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
+	_, err := Check(testConfig(), []content.Page{page}, nil, markdown.PathLookup{})
 	if err == nil || !strings.Contains(err.Error(), `broken internal link "@/posts/missing.md"`) {
 		t.Fatalf("expected broken internal image diagnostic, got %v", err)
 	}

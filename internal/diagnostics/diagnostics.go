@@ -2,6 +2,7 @@ package diagnostics
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/MohamedElashri/nida/internal/content"
 	"github.com/MohamedElashri/nida/internal/htmlrefs"
 	"github.com/MohamedElashri/nida/internal/markdown"
+	"github.com/MohamedElashri/nida/internal/route"
 )
 
 type Issue struct {
@@ -41,7 +43,8 @@ func (e Error) Error() string {
 	return b.String()
 }
 
-func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup markdown.PathLookup) error {
+// Check validates content paths and collects fragments to check after templates render.
+func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Section, lookup markdown.PathLookup) ([]FragmentLink, error) {
 	checker := checker{
 		lookup: lookup,
 		parser: goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote)).Parser(),
@@ -56,22 +59,32 @@ func Check(cfg config.SiteConfig, pages []content.Page, sections []content.Secti
 		checker.checkDocument(section.RelativePath, section.BodyMarkdown)
 	}
 
-	if len(checker.issues) == 0 {
+	return checker.fragments, issuesError(checker.issues)
+}
+
+func issuesError(issues []Issue) error {
+	if len(issues) == 0 {
 		return nil
 	}
-	slices.SortFunc(checker.issues, func(a, b Issue) int {
+	slices.SortFunc(issues, func(a, b Issue) int {
 		if a.Path != b.Path {
 			return strings.Compare(a.Path, b.Path)
 		}
 		return strings.Compare(a.Message, b.Message)
 	})
-	return Error{Issues: checker.issues}
+	return Error{Issues: issues}
 }
 
 type checker struct {
-	parser parser.Parser
-	lookup markdown.PathLookup
-	issues []Issue
+	parser    parser.Parser
+	lookup    markdown.PathLookup
+	issues    []Issue
+	fragments []FragmentLink
+}
+
+// FragmentLink is an internal content reference whose target path exists.
+type FragmentLink struct {
+	source, destination, target, fragment string
 }
 
 func (c *checker) checkDocument(relativePath, body string) {
@@ -87,23 +100,56 @@ func (c *checker) checkDocument(relativePath, body string) {
 		}
 		switch n := node.(type) {
 		case *ast.Link:
-			c.checkInternalReference(relativePath, string(n.Destination))
+			c.checkInternalReference(relativePath, string(n.Destination), true)
 		case *ast.Image:
-			c.checkInternalReference(relativePath, string(n.Destination))
+			c.checkInternalReference(relativePath, string(n.Destination), false)
 		}
 		return ast.WalkContinue, nil
 	})
 }
 
-func (c *checker) checkInternalReference(relativePath, destination string) {
+func (c *checker) checkInternalReference(relativePath, destination string, checkFragment bool) {
 	destination = strings.TrimSpace(destination)
 	if !strings.HasPrefix(destination, "@/") {
 		return
 	}
-	if _, ok := c.lookup.Resolve(destination); ok {
+	resolved, ok := c.lookup.Resolve(destination)
+	if !ok {
+		c.issues = append(c.issues, Issue{Path: relativePath, Message: fmt.Sprintf("broken internal link %q", destination)})
 		return
 	}
-	c.add(relativePath, fmt.Sprintf("broken internal link %q", destination))
+	if !checkFragment {
+		return
+	}
+	target, suffix := route.SplitSuffix(resolved)
+	_, fragment, _ := strings.Cut(html.UnescapeString(suffix), "#")
+	fragment, _, _ = strings.Cut(fragment, ":~:")
+	if fragment == "" {
+		return
+	}
+	if decoded, err := url.PathUnescape(fragment); err == nil {
+		fragment = decoded
+	}
+	if !strings.EqualFold(fragment, "top") {
+		c.fragments = append(c.fragments, FragmentLink{relativePath, destination, target, fragment})
+	}
+}
+
+// CheckFragments checks local content links against the final template output.
+func CheckFragments(links []FragmentLink, pages map[string]string) error {
+	ids := make(map[string]map[string]bool)
+	var issues []Issue
+	for _, link := range links {
+		targetIDs, checked := ids[link.target]
+		if !checked {
+			targetIDs = htmlrefs.FragmentIDs(pages[link.target])
+			ids[link.target] = targetIDs
+		}
+		if !targetIDs[link.fragment] {
+			issues = append(issues, Issue{Path: link.source, Message: fmt.Sprintf("broken internal link %q (fragment %q not found)", link.destination, link.fragment)})
+		}
+	}
+	return issuesError(issues)
 }
 
 // CheckImages validates the local image URLs in rendered HTML against the
@@ -142,8 +188,4 @@ func CheckImages(site, document *url.URL, source string, hasFile func(string) bo
 		check(value)
 	}
 	return issues
-}
-
-func (c *checker) add(path, message string) {
-	c.issues = append(c.issues, Issue{Path: path, Message: message})
 }

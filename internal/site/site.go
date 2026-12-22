@@ -20,9 +20,10 @@ import (
 )
 
 type State struct {
-	Pages    []content.Page
-	Sections []content.Section
-	Index    SiteIndex
+	Pages         []content.Page
+	Sections      []content.Section
+	Index         SiteIndex
+	FragmentLinks []diagnostics.FragmentLink
 }
 
 type SiteIndex struct {
@@ -54,8 +55,10 @@ func LoadForBuild(siteRoot string, cfg config.SiteConfig, images *templates.Imag
 	}
 
 	pathLookup := buildPathLookup(pages, sections, cfg)
+	var fragments []diagnostics.FragmentLink
 	if cfg.Diagnostics.Enabled {
-		if err := diagnostics.Check(cfg, pages, sections, pathLookup); err != nil {
+		fragments, err = diagnostics.Check(cfg, pages, sections, pathLookup)
+		if err != nil {
 			return State{}, err
 		}
 	}
@@ -86,9 +89,10 @@ func LoadForBuild(siteRoot string, cfg config.SiteConfig, images *templates.Imag
 	}
 
 	return State{
-		Pages:    sortedPages,
-		Sections: renderedSections,
-		Index:    index,
+		Pages:         sortedPages,
+		Sections:      renderedSections,
+		Index:         index,
+		FragmentLinks: fragments,
 	}, nil
 }
 

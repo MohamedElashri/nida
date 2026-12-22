@@ -6,11 +6,13 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/diagnostics"
 	"github.com/MohamedElashri/nida/internal/feeds"
 	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/robots"
+	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/searchindex"
 	"github.com/MohamedElashri/nida/internal/site"
 	"github.com/MohamedElashri/nida/internal/sitemap"
@@ -43,6 +45,15 @@ func renderBuildState(siteRoot string, cfg config.SiteConfig, path string, emit 
 	pages, err := render.RenderSiteWithImages(siteRoot, cfg, state, images)
 	if err != nil {
 		return buildResult{}, layoutError{err}
+	}
+	if len(state.FragmentLinks) != 0 {
+		htmlByRoute := make(map[string]string, len(pages))
+		for _, page := range pages {
+			htmlByRoute[route.EscapePath(page.URL)] = page.Content
+		}
+		if err := diagnostics.CheckFragments(state.FragmentLinks, htmlByRoute); err != nil {
+			return buildResult{}, err
+		}
 	}
 	return buildResult{cfg: cfg, path: path, state: state, pages: pages}, nil
 }

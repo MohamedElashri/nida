@@ -51,6 +51,24 @@ func BaseReference(source string) *url.URL {
 	return nil
 }
 
+// FragmentIDs returns the IDs and legacy named anchors in the active document.
+func FragmentIDs(source string) map[string]bool {
+	ids := make(map[string]bool)
+	root, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		return ids
+	}
+	for node := range documentElements(root) {
+		for _, attr := range node.Attr {
+			if attr.Namespace == "" && (attr.Key == "id" ||
+				attr.Key == "name" && node.Namespace == "" && node.DataAtom == atom.A) {
+				ids[attr.Val] = true
+			}
+		}
+	}
+	return ids
+}
+
 func documentElements(root *html.Node) func(func(*html.Node) bool) {
 	return func(yield func(*html.Node) bool) {
 		for node := root.FirstChild; node != nil; {
