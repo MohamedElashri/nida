@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,16 +31,6 @@ func TestVerifyURLChecksServedFiles(t *testing.T) {
 		}
 	}
 	static := http.StripPrefix("/nida", http.FileServer(http.Dir(root)))
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/nida/icon #.txt" {
-			if _, err := os.Stat(filepath.Join(root, "redirect")); err == nil {
-				http.Redirect(w, r, "/outside", http.StatusFound)
-				return
-			}
-		}
-		static.ServeHTTP(w, r)
-	})
-	client := &http.Client{Transport: testTransport{handler}}
 	site := "https://example.com/nida/"
 
 	testgpg.NewHome(t)
@@ -64,22 +55,51 @@ func TestVerifyURLChecksServedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	verified, err := VerifyURL(t.Context(), strings.TrimSuffix(site, "/"), id, fingerprint, client)
+	verified, err := VerifyURL(t.Context(), strings.TrimSuffix(site, "/"), id, fingerprint, &http.Client{Transport: testTransport{static}})
 	if err != nil || verified.FileCount != len(published) || verified.ID != id {
 		t.Fatalf("VerifyURL = %+v, %v", verified, err)
 	}
-	if err := dir.WriteFile("مقال/index.html", []byte("changed"), 0o644); err != nil {
-		t.Fatal(err)
+	checkFailure := func(t *testing.T, want string, serve http.HandlerFunc) {
+		t.Helper()
+		client := &http.Client{Transport: testTransport{serve}}
+		if _, err := VerifyURL(t.Context(), site, id, fingerprint, client); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("VerifyURL error = %v, want %q", err, want)
+		}
 	}
-	if _, err := VerifyURL(t.Context(), site, id, fingerprint, client); err == nil || !strings.Contains(err.Error(), "content differs") {
-		t.Fatalf("VerifyURL for changed page = %v", err)
-	}
-	if err := dir.WriteFile("redirect", nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := VerifyURL(t.Context(), site, id, fingerprint, client); err == nil || !strings.Contains(err.Error(), "HTTP 302") {
-		t.Fatalf("VerifyURL for redirected asset = %v", err)
-	}
+	t.Run("changed page of the same size", func(t *testing.T) {
+		checkFailure(t, "content differs", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/nida/مقال/" {
+				_, _ = io.WriteString(w, "changed")
+				return
+			}
+			static.ServeHTTP(w, r)
+		})
+	})
+	t.Run("redirected asset", func(t *testing.T) {
+		checkFailure(t, "HTTP 302", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/nida/icon #.txt" {
+				http.Redirect(w, r, "/outside", http.StatusFound)
+				return
+			}
+			static.ServeHTTP(w, r)
+		})
+	})
+	t.Run("invalid signature stops before fetching site files", func(t *testing.T) {
+		var paths []string
+		checkFailure(t, "signature is invalid", func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.Path)
+			if r.URL.Path == "/nida/"+ManifestPath {
+				_, _ = w.Write(body)
+				_, _ = io.WriteString(w, " ")
+				return
+			}
+			static.ServeHTTP(w, r)
+		})
+		slices.Sort(paths)
+		if want := []string{"/nida/" + ManifestPath, "/nida/" + SignaturePath}; !slices.Equal(paths, want) {
+			t.Fatalf("requested paths = %q, want %q", paths, want)
+		}
+	})
 }
 
 func TestVerifyRequiresSignedHomepage(t *testing.T) {
@@ -109,12 +129,14 @@ func TestValidPGPSignature(t *testing.T) {
 	const subkey = "3333333333333333333333333333333333333333"
 	const good = "[GNUPG:] GOODSIG 3333333333333333 publisher@example.invalid\n"
 	const valid = "[GNUPG:] VALIDSIG " + subkey + " 2026-01-02 1767312000 0 4 0 22 8 00 " + primary + "\n"
+	primaryGood := strings.Replace(good, subkey[24:], primary[24:], 1)
+	primaryValid := strings.Replace(valid, subkey, primary, 1)
 	for _, tt := range []struct {
 		name, status, fingerprint string
 		want                      bool
 	}{
 		{"signing subkey", good + valid, primary, true},
-		{"signing primary key", good + strings.Replace(valid, subkey, primary, 1), primary, true},
+		{"signing primary key", primaryGood + primaryValid, primary, true},
 		{"wrong fingerprint", good + valid, subkey, false},
 		{"missing primary fingerprint", good + strings.Replace(valid, " "+primary, "", 1), subkey, false},
 		{"missing GOODSIG", valid, primary, false},

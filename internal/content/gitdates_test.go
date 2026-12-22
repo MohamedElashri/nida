@@ -13,6 +13,9 @@ func TestApplyGitDates(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	root := t.TempDir()
+	// The disposable repository must not inherit the developer's signing or hooks.
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	run := func(env []string, args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
