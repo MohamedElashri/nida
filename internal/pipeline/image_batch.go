@@ -187,6 +187,7 @@ func (b *ImageBatch) Flush() error {
 	}
 	for i, result := range results {
 		if !result.decoded {
+			b.skipBundleVariants(jobs[i])
 			continue
 		}
 		if err := b.publish(jobs[i], func(write func(imageVariant) error) error {
@@ -209,9 +210,18 @@ func (b *ImageBatch) runOne(job imageJob) error {
 		return job.run(b.opts.ctx(), b.encoder, workers, write)
 	})
 	if errors.Is(err, errInvalidBundleImage) {
+		b.skipBundleVariants(job)
 		return nil
 	}
 	return err
+}
+
+func (b *ImageBatch) skipBundleVariants(job imageJob) {
+	if b.opts.SkipBundleVariant != nil {
+		for _, width := range job.widths {
+			b.opts.SkipBundleVariant(variantName(job.rel, width))
+		}
+	}
 }
 
 func (b *ImageBatch) write(job imageJob, variant imageVariant) error {
@@ -262,7 +272,7 @@ func (j imageJob) run(ctx context.Context, encoder ImageEncoder, workers int, wr
 		return err
 	}
 	src, format, err := image.Decode(bytes.NewReader(j.data))
-	if err != nil || (format != "jpeg" && format != "png" && format != "gif") {
+	if err != nil || !resizableImageFormat(format) {
 		if j.strict {
 			return fmt.Errorf("cannot resize image %q", j.source)
 		}

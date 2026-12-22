@@ -13,6 +13,25 @@ import (
 // HTMLRewriter returns a function safe to use concurrently on output files.
 // It returns nil when there are no asset references to rewrite.
 func HTMLRewriter(baseURL string, manifest Manifest) func(path, source string) string {
+	rewrite := htmlRewriter(baseURL, manifest, true)
+	if rewrite == nil {
+		return nil
+	}
+	return func(path, source string) string {
+		if isHTMLFile(path) {
+			return rewrite(path, source)
+		}
+		return source
+	}
+}
+
+// HTMLFragmentRewriter fingerprints markup embedded in a feed. Relative
+// references are resolved from the article's decoded route.
+func HTMLFragmentRewriter(baseURL string, manifest Manifest) func(route, source string) string {
+	return htmlRewriter(baseURL, manifest, false)
+}
+
+func htmlRewriter(baseURL string, manifest Manifest, useDocumentBase bool) func(path, source string) string {
 	if len(manifest) == 0 {
 		return nil
 	}
@@ -21,10 +40,7 @@ func HTMLRewriter(baseURL string, manifest Manifest) func(path, source string) s
 		return nil
 	}
 	return func(path, source string) string {
-		if isHTMLFile(path) {
-			return rewriteHTML(source, manifest, site, path)
-		}
-		return source
+		return rewriteHTML(source, manifest, site, path, useDocumentBase)
 	}
 }
 

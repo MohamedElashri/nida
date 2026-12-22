@@ -139,6 +139,67 @@ sizes = "(max-width: 720px) 100vw, 360px"
 	}
 }
 
+func TestLoadRejectsAmbiguousImagePresets(t *testing.T) {
+	root := t.TempDir()
+	writeConfig(t, root, `
+base_url = "https://example.com/"
+title = "Site"
+
+[pipeline.images.presets.card]
+widths = [400]
+
+[pipeline.images.presets." card "]
+widths = [800]
+`)
+	if _, _, err := Load(Options{SiteRoot: root}); err == nil || !strings.Contains(err.Error(), `duplicate name "card"`) {
+		t.Fatalf("expected duplicate preset error, got %v", err)
+	}
+}
+
+func TestLoadTrimsBuiltInImagePresetOverride(t *testing.T) {
+	root := t.TempDir()
+	const start = `
+base_url = "https://example.com/"
+title = "Site"
+`
+	const override = `
+[pipeline.images.presets." content "]
+widths = [400]
+`
+	writeConfig(t, root, start+override)
+	cfg, _, err := Load(Options{SiteRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preset := cfg.Pipeline.Images.Presets["content"]
+	defaultSizes := DefaultSiteConfig().Pipeline.Images.Presets["content"].Sizes
+	if len(preset.Widths) != 1 || preset.Widths[0] != 400 || preset.Sizes != defaultSizes {
+		t.Fatalf("expected the override with default sizes, got %+v", preset)
+	}
+	writeConfig(t, root, start+override+`
+[pipeline.images.presets.content]
+widths = [800]
+`)
+	if _, _, err := Load(Options{SiteRoot: root}); err == nil || !strings.Contains(err.Error(), `duplicate name "content"`) {
+		t.Fatalf("expected duplicate explicit preset error, got %v", err)
+	}
+}
+
+func TestValidateImageWidthBounds(t *testing.T) {
+	cfg := validConfig()
+	cfg.Pipeline.Images.Enabled = true
+	cfg.Pipeline.Images.Widths = []int{1, MaxImageDimension}
+	if err := Validate(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Pipeline.Images.Widths = []int{MaxImageDimension + 1}
+	cfg.Pipeline.Images.Presets["card"] = ImagePresetConfig{Widths: []int{MaxImageDimension + 1}}
+	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "pipeline.images.widths") ||
+		!strings.Contains(err.Error(), "pipeline.images.presets.card.widths") {
+		t.Fatalf("expected width errors before image generation, got %v", err)
+	}
+}
+
 func TestLoadMissingRequiredFields(t *testing.T) {
 	dir := t.TempDir()
 	writeConfig(t, dir, `

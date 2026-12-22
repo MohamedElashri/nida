@@ -138,6 +138,7 @@ type PipelineConfig struct {
 }
 
 const (
+	MaxImageDimension         = 8192
 	ImageFilterCatmullRom     = "catmull_rom"
 	ImageFilterBilinear       = "bilinear"
 	ImageFilterApproxBilinear = "approx_bilinear"

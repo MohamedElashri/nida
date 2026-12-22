@@ -42,11 +42,53 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage stri
 	if err != nil && !deferred {
 		return err
 	}
+	rewrite := pipeline.HTMLRewriter(result.cfg.BaseURL, manifest)
 	if stage != "" {
-		rewrite := pipeline.HTMLRewriter(result.cfg.BaseURL, manifest)
 		if err := pipeline.RewriteStagedHTML(siteRoot, stage, rewrite); err != nil {
 			return err
 		}
+	}
+	skipped := map[string]bool{}
+	opts.SkipBundleVariant = func(path string) { skipped[path] = true }
+	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit, opts); err != nil {
+		return err
+	}
+	for path := range skipped {
+		if publishedFileExists(plan, manifest, path) {
+			delete(skipped, path)
+		}
+	}
+	var filter skippedVariantFilter
+	if len(skipped) > 0 {
+		site, err := url.Parse(result.cfg.BaseURL)
+		if err != nil {
+			return err
+		}
+		filter = skippedVariantFilter{site: site, paths: skipped}
+		for i := range result.pages {
+			page := &result.pages[i]
+			page.Content = filter.rewrite(page.URL, page.Content, true)
+		}
+		fingerprint := rewrite
+		rewrite = func(path, source string) string {
+			filtered := filter.rewrite("/"+path, source, true)
+			if fingerprint != nil {
+				return fingerprint(path, filtered)
+			}
+			return filtered
+		}
+	}
+	fingerprintArticle := pipeline.HTMLFragmentRewriter(result.cfg.BaseURL, manifest)
+	if fingerprintArticle != nil || len(skipped) > 0 {
+		rewriteFeedBodies(result, func(article, source string) string {
+			source = filter.rewrite(article, source, false)
+			if fingerprintArticle != nil {
+				return fingerprintArticle(article, source)
+			}
+			return source
+		})
+	}
+	if stage != "" {
 		if err := plan.WritePages(opts.Context, rewrite); err != nil {
 			return err
 		}
@@ -59,9 +101,6 @@ func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage stri
 		if err := plan.Emit(file.Filename, fmt.Sprintf("generated artifact %q", file.Filename), bytes.NewReader(file.Content)); err != nil {
 			return err
 		}
-	}
-	if err := assets.EmitBundles(siteRoot, result.cfg, bundlePagesFromIndex(result.state.Index), plan.Emit, opts); err != nil {
-		return err
 	}
 	if err := checkPublishedImages(result, plan, manifest); err != nil {
 		return err
@@ -80,13 +119,7 @@ func checkPublishedImages(result buildResult, plan *output.Plan, manifest pipeli
 	if err != nil {
 		return err
 	}
-	hasFile := func(path string) bool {
-		if plan.HasFile(path) {
-			return true
-		}
-		fingerprinted, ok := manifest[path]
-		return ok && plan.HasFile(fingerprinted)
-	}
+	hasFile := func(path string) bool { return publishedFileExists(plan, manifest, path) }
 	var issues []diagnostics.Issue
 	for _, page := range result.pages {
 		location, err := url.Parse(route.CanonicalURL(result.cfg.BaseURL, page.URL))
@@ -99,6 +132,14 @@ func checkPublishedImages(result buildResult, plan *output.Plan, manifest pipeli
 		return diagnostics.Error{Issues: issues}
 	}
 	return nil
+}
+
+func publishedFileExists(plan *output.Plan, manifest pipeline.Manifest, path string) bool {
+	if plan.HasFile(path) {
+		return true
+	}
+	fingerprinted, ok := manifest[path]
+	return ok && plan.HasFile(fingerprinted)
 }
 
 func publishSite(command commandOptions, cfg config.SiteConfig, configPath string) (buildResult, error) {

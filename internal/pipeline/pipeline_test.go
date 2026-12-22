@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"image"
 	"image/color"
@@ -192,16 +193,28 @@ func TestEmitStaticCopiesWebPWithoutResizing(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "static"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "static", "photo.webp"), []byte("RIFF....WEBP"), 0o644); err != nil {
+	// A lossless 2x2 WebP with red, green, blue, and white pixels.
+	original, err := base64.StdEncoding.DecodeString("UklGRiwAAABXRUJQVlA4TB8AAAAvAUAAAB8gEEjeHzqN+RcQFPwf3fxHZA/gBgwR/Q8BAA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "static", "photo.webp"), original, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultSiteConfig()
 	cfg.Pipeline.Images.Enabled = true
-	if _, err := EmitStatic(root, cfg, testFileEmitter(filepath.Join(root, cfg.OutputDir)), EmitOptions{}); err != nil {
+	cfg.Pipeline.Images.ReferencedOnly = false
+	cfg.Pipeline.Images.Widths = []int{1}
+	output := filepath.Join(root, cfg.OutputDir)
+	if _, err := EmitStatic(root, cfg, testFileEmitter(output), EmitOptions{}); err != nil {
 		t.Fatalf("EmitStatic returned error: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "public", "photo.webp")); err != nil {
-		t.Fatalf("expected the WebP file to be copied: %v", err)
+	entries, err := os.ReadDir(output)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "photo.webp" {
+		t.Fatalf("expected only the original WebP, got %v: %v", entries, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(output, "photo.webp")); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("expected unchanged WebP bytes, got %x: %v", got, err)
 	}
 }
 
@@ -266,11 +279,28 @@ func TestPreviewImageVariantsReuseAndInvalidateEncodedBytes(t *testing.T) {
 		return output
 	}
 	first := run("one")
-	if second := run("two"); !bytes.Equal(second, first) || len(cache.entries) != 1 {
+	cachedImage := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	cachedImage.SetNRGBA(0, 0, color.NRGBA{B: 255, A: 255})
+	var cached bytes.Buffer
+	if err := png.Encode(&cached, cachedImage); err != nil {
+		t.Fatal(err)
+	}
+	if len(cache.entries) != 1 {
+		t.Fatalf("cached %d entries after the first image, want 1", len(cache.entries))
+	}
+	// Give the cached variant different bytes from a fresh resize so that
+	// this assertion detects recomputation, even with a deterministic encoder.
+	for _, variants := range cache.entries {
+		if len(variants) != 1 {
+			t.Fatalf("cached %d variants, want 1", len(variants))
+		}
+		variants[0].data = cached.Bytes()
+	}
+	if second := run("two"); !bytes.Equal(second, cached.Bytes()) || len(cache.entries) != 1 {
 		t.Fatal("same image was not reused at the new output path")
 	}
 	src.SetNRGBA(1, 1, color.NRGBA{R: 220, A: 255})
-	if next := run("one"); bytes.Equal(next, first) || len(cache.entries) != 2 {
+	if next := run("one"); bytes.Equal(next, first) || bytes.Equal(next, cached.Bytes()) || len(cache.entries) != 2 {
 		t.Fatal("a change to the source reused stale image bytes")
 	}
 	cfg.Pipeline.Images.Widths = []int{2, 5}

@@ -1,12 +1,15 @@
 package config
 
 import (
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
-func normalize(cfg *SiteConfig) {
+func normalize(cfg *SiteConfig) error {
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	cfg.Title = strings.TrimSpace(cfg.Title)
 	cfg.Description = strings.TrimSpace(cfg.Description)
@@ -37,13 +40,17 @@ func normalize(cfg *SiteConfig) {
 	if cfg.Pipeline.Images.PNGCompression == "" {
 		cfg.Pipeline.Images.PNGCompression = PNGCompressionFast
 	}
-	for name, preset := range cfg.Pipeline.Images.Presets {
-		preset.Sizes = strings.TrimSpace(preset.Sizes)
-		cfg.Pipeline.Images.Presets[strings.TrimSpace(name)] = preset
-		if strings.TrimSpace(name) != name {
-			delete(cfg.Pipeline.Images.Presets, name)
+	presets := make(map[string]ImagePresetConfig, len(cfg.Pipeline.Images.Presets))
+	for _, raw := range slices.Sorted(maps.Keys(cfg.Pipeline.Images.Presets)) {
+		name := strings.TrimSpace(raw)
+		if _, exists := presets[name]; exists {
+			return fmt.Errorf("pipeline.images.presets contains duplicate name %q after trimming whitespace", name)
 		}
+		preset := cfg.Pipeline.Images.Presets[raw]
+		preset.Sizes = strings.TrimSpace(preset.Sizes)
+		presets[name] = preset
 	}
+	cfg.Pipeline.Images.Presets = presets
 
 	if cfg.Sections.PaginatePath == "" {
 		cfg.Sections.PaginatePath = "page"
@@ -55,9 +62,7 @@ func normalize(cfg *SiteConfig) {
 	if cfg.Taxonomies == nil {
 		cfg.Taxonomies = []TaxonomyConfig{}
 	}
-	if cfg.Pipeline.Images.Presets == nil {
-		cfg.Pipeline.Images.Presets = map[string]ImagePresetConfig{}
-	}
+	return nil
 }
 
 func cleanRelativePath(value string) string {

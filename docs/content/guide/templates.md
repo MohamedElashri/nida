@@ -90,6 +90,8 @@ For processed responsive images, `imageSrcset` uses `pipeline.images.widths`, wh
   alt="A writing desk">
 ```
 
+These helpers return an empty `srcset` when Nida cannot read the original. When image processing is disabled or the image format does not support resizing, they list just the readable original.
+
 ## Page fields
 
 Besides front matter values, `.Page` has fields Nida computes:

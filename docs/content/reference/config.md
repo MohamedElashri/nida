@@ -180,7 +180,7 @@ sections = ["posts"]
 
 Sections with `generate_feeds = true` in their `_index.md` get their own feed at `<section>/feed.xml`, which includes pages in nested sections. Taxonomies with `feed = true` get one feed per term. Scoped feeds use the same filename and limit as the site feed.
 
-Entries use the page `description` as the summary, falling back to the [page summary](@/guide/writing.md#summaries), and include the full rendered HTML with links made absolute. An entry uses the page's `updated` time when it is newer than `date`. It can come from front matter or from Git when `updated_from_git` is enabled.
+Entries use the page `description` as the summary and fall back to the [page summary](@/guide/writing.md#summaries). They include the rendered article HTML with asset fingerprints and links resolved against the article URL. If the site author is unset and an Atom entry lacks an author, the feed uses the site title as its publisher name. An entry uses the page's `updated` time when it is newer than `date`. It can come from front matter or from Git when `updated_from_git` is enabled.
 
 ## RSS
 
@@ -297,7 +297,7 @@ entry_dir = "css"
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `pipeline.fingerprint` | boolean | `false` | Fingerprint eligible static assets and rewrite matching references in HTML and in stylesheets' `url()` and `@import`. |
+| `pipeline.fingerprint` | boolean | `false` | Fingerprint eligible static assets and rewrite matching references in pages, feed content, and stylesheet `url()` and `@import` references. |
 | `pipeline.minify_css` | boolean | `false` | Minify CSS assets. |
 | `pipeline.minify_js` | boolean | `false` | Minify JavaScript assets. |
 | `pipeline.images.enabled` | boolean | `false` | Generate width variants for PNG, JPEG, and GIF files. |
@@ -313,7 +313,9 @@ entry_dir = "css"
 
 Default image presets are `thumb`, `content`, and `hero`. They are intended for small cards, article body images, and full-width hero images.
 
-With the image pipeline enabled, Nida publishes the originals and limits derivatives to widths used in `img src`, `img srcset`, or `source srcset` on rendered pages and in published Markdown articles when feeds are enabled. Set `referenced_only = false` for variants used only by CSS, JavaScript, copied HTML files, or links from other sites.
+Configured preset names are trimmed and must be unique after trimming. A single override such as `[pipeline.images.presets." content "]` inherits any omitted fields from the built-in `content` preset. When image generation is on, configured widths must be between 1 and 8192 pixels.
+
+With the image pipeline enabled, Nida publishes the originals and limits derivatives to widths used in `img src`, `img srcset`, or `source srcset` on rendered pages and in published Markdown articles when feeds are enabled. Bundle images that exceed the resize limits or fail decoding keep their original URL. Nida removes unavailable responsive candidates from pages and feeds. Set `referenced_only = false` for variants used only by CSS, JavaScript, copied HTML files, or links from other sites.
 
 The default approximate filter reduces resize time and memory use. For detailed plots or screenshots, `resize_filter = "catmull_rom"` or `"bilinear"` can reduce aliasing when shrinking images. The filter and compression settings ignore case and surrounding whitespace. An empty value uses Nida's default.
 

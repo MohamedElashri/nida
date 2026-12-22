@@ -1,12 +1,7 @@
 package site
 
 import (
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -29,11 +24,12 @@ import (
 type imageResolver struct {
 	cfg         config.SiteConfig
 	basePath    string
+	siteRoot    string
 	contentRoot string
 	staticRoots []string
 
 	mu    sync.Mutex
-	sizes map[string][2]int
+	files map[string]pipeline.ImageMetadata
 }
 
 func newImageResolver(siteRoot string, cfg config.SiteConfig) *imageResolver {
@@ -41,24 +37,17 @@ func newImageResolver(siteRoot string, cfg config.SiteConfig) *imageResolver {
 	if err != nil {
 		return nil
 	}
+	basePath, _ := url.PathUnescape(config.BasePath(cfg.BaseURL))
 	r := &imageResolver{
 		cfg:      cfg,
-		basePath: config.BasePath(cfg.BaseURL),
-		sizes:    map[string][2]int{},
+		basePath: basePath,
+		siteRoot: absSiteRoot,
+		files:    map[string]pipeline.ImageMetadata{},
 	}
 	if root, err := safepath.Join(absSiteRoot, cfg.ContentDir); err == nil {
 		r.contentRoot = root
 	}
-	if root, err := safepath.Join(absSiteRoot, cfg.StaticDir); err == nil {
-		r.staticRoots = append(r.staticRoots, root)
-	}
-	// Static lookup mirrors asset copying: site first, then themes, child
-	// before parent.
-	if dirs, err := themes.Dirs(absSiteRoot, cfg, "static"); err == nil {
-		for i := len(dirs) - 1; i >= 0; i-- {
-			r.staticRoots = append(r.staticRoots, dirs[i])
-		}
-	}
+	r.staticRoots, _ = themes.StaticDirs(absSiteRoot, cfg)
 	return r
 }
 
@@ -69,41 +58,46 @@ func (r *imageResolver) Image(src string, page *content.Page) (markdown.ImageInf
 	}
 	urlPath := parsed.Path
 
-	var file string
+	var rel string
+	var roots []string
 	switch {
 	case strings.HasPrefix(urlPath, "/"):
-		rel := strings.TrimPrefix(strings.TrimPrefix(urlPath, r.basePath), "/")
-		for _, root := range r.staticRoots {
-			if candidate, err := safepath.Join(root, rel); err == nil && isRegularFile(candidate) {
-				file = candidate
-				break
-			}
+		var underBase bool
+		rel, underBase = strings.CutPrefix(urlPath, r.basePath+"/")
+		if !underBase {
+			rel = strings.TrimPrefix(urlPath, "/")
 		}
+		roots = r.staticRoots
 	case page != nil && page.IsBundle && r.contentRoot != "":
-		if candidate, err := safepath.Join(r.contentRoot, path.Join(page.BundleDir, urlPath)); err == nil && isRegularFile(candidate) {
-			file = candidate
-		}
-	}
-	if file == "" {
-		return markdown.ImageInfo{}, false
+		rel = path.Join(page.BundleDir, urlPath)
+		roots = []string{r.contentRoot}
 	}
 
-	width, height, ok := r.dimensions(file)
-	if !ok {
-		return markdown.ImageInfo{}, false
+	for _, root := range roots {
+		file, err := safepath.Join(root, rel)
+		if err != nil {
+			continue
+		}
+		meta, found := r.metadata(file)
+		if !found {
+			continue
+		}
+		if meta.Width <= 0 {
+			break
+		}
+		info := markdown.ImageInfo{Width: meta.Width, Height: meta.Height}
+		if r.cfg.Pipeline.Images.Enabled && meta.Resizable {
+			// Static and bundle derivatives both use name.<width>w.ext.
+			info.Srcset, info.Sizes = r.srcset(parsed, meta.Width)
+		}
+		return info, true
 	}
-	info := markdown.ImageInfo{Width: width, Height: height}
-	if r.cfg.Pipeline.Images.Enabled && pipeline.IsImageFile(file) {
-		// Static images are resized by the asset pipeline and bundle images
-		// when they are copied; both use the name.<width>w.ext convention.
-		info.Srcset, info.Sizes = r.srcset(urlPath, width)
-	}
-	return info, true
+	return markdown.ImageInfo{}, false
 }
 
 // srcset lists variants narrower than the original, then the original, using
 // the content preset widths (or pipeline.images.widths without one).
-func (r *imageResolver) srcset(urlPath string, width int) (string, string) {
+func (r *imageResolver) srcset(original *url.URL, width int) (string, string) {
 	widths := r.cfg.Pipeline.Images.Widths
 	sizes := ""
 	if preset, ok := r.cfg.Pipeline.Images.Presets["content"]; ok {
@@ -113,39 +107,39 @@ func (r *imageResolver) srcset(urlPath string, width int) (string, string) {
 	slices.Sort(widths)
 	widths = slices.Compact(widths)
 
-	ext := path.Ext(urlPath)
-	base := strings.TrimSuffix(urlPath, ext)
+	ext := path.Ext(original.Path)
+	base := strings.TrimSuffix(original.Path, ext)
 	var candidates []string
 	for _, w := range widths {
 		if w > 0 && w < width {
-			candidates = append(candidates, base+"."+strconv.Itoa(w)+"w"+ext+" "+strconv.Itoa(w)+"w")
+			descriptor := strconv.Itoa(w) + "w"
+			variant := &url.URL{Path: base + "." + descriptor + ext}
+			candidates = append(candidates, variant.String()+" "+descriptor)
 		}
 	}
 	if len(candidates) == 0 {
 		return "", ""
 	}
-	candidates = append(candidates, urlPath+" "+strconv.Itoa(width)+"w")
+	// url.URL escapes the path and fragment, but keeps RawQuery as written.
+	// Literal spaces in a query would split the URL from its descriptor.
+	candidates = append(candidates, strings.ReplaceAll(original.String(), " ", "%20")+" "+strconv.Itoa(width)+"w")
 	return strings.Join(candidates, ", "), sizes
 }
 
-func (r *imageResolver) dimensions(file string) (int, int, bool) {
+// metadata reports whether the source could be opened. An undecodable
+// image still shadows images with the same path in lower-priority roots.
+func (r *imageResolver) metadata(file string) (pipeline.ImageMetadata, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if size, ok := r.sizes[file]; ok {
-		return size[0], size[1], size[0] > 0
+	if meta, ok := r.files[file]; ok {
+		return meta, true
 	}
-	width, height := 0, 0
-	if f, err := os.Open(file); err == nil {
-		if cfg, _, err := image.DecodeConfig(f); err == nil {
-			width, height = cfg.Width, cfg.Height
-		}
-		_ = f.Close()
+	f, err := safepath.OpenFile(r.siteRoot, file)
+	if err != nil {
+		return pipeline.ImageMetadata{}, false
 	}
-	r.sizes[file] = [2]int{width, height}
-	return width, height, width > 0
-}
-
-func isRegularFile(file string) bool {
-	info, err := os.Lstat(file)
-	return err == nil && info.Mode().IsRegular()
+	meta := pipeline.ReadImageMetadata(f)
+	_ = f.Close()
+	r.files[file] = meta
+	return meta, true
 }

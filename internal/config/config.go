@@ -39,13 +39,26 @@ func Load(opts Options) (SiteConfig, string, error) {
 		return SiteConfig{}, "", fmt.Errorf("load config %q: %w", configPath, err)
 	}
 
+	var explicit SiteConfig
+	strictErr := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&explicit)
 	cfg := DefaultSiteConfig()
+	// Seed a built-in preset under the key the TOML decoder will use, so
+	// padded names inherit omitted fields just like canonical names do.
+	for raw := range explicit.Pipeline.Images.Presets {
+		name := strings.TrimSpace(raw)
+		if preset, ok := cfg.Pipeline.Images.Presets[name]; ok && raw != name {
+			cfg.Pipeline.Images.Presets[raw] = preset
+			delete(cfg.Pipeline.Images.Presets, name)
+		}
+	}
 	if err := toml.Unmarshal(data, &cfg); err != nil {
 		return SiteConfig{}, "", fmt.Errorf("parse config %q: %w", configPath, err)
 	}
-	cfg.Warnings = append(cfg.Warnings, unknownKeyWarnings(data)...)
+	cfg.Warnings = append(cfg.Warnings, unknownKeyWarnings(strictErr)...)
 
-	normalize(&cfg)
+	if err := normalize(&cfg); err != nil {
+		return SiteConfig{}, "", fmt.Errorf("validate config %q: %w", configPath, err)
+	}
 	if err := Validate(cfg); err != nil {
 		return SiteConfig{}, "", fmt.Errorf("validate config %q: %w", configPath, err)
 	}
@@ -59,9 +72,7 @@ func Load(opts Options) (SiteConfig, string, error) {
 
 // unknownKeyWarnings turns unrecognized config keys into warnings rather than
 // errors, so a typo is visible but never blocks a build.
-func unknownKeyWarnings(data []byte) []string {
-	var probe SiteConfig
-	err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&probe)
+func unknownKeyWarnings(err error) []string {
 	var strict *toml.StrictMissingError
 	if !errors.As(err, &strict) {
 		return nil

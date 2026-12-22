@@ -4,7 +4,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,8 +12,11 @@ import (
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
 	"github.com/MohamedElashri/nida/internal/frontmatter"
+	"github.com/MohamedElashri/nida/internal/htmlrefs"
 	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/site"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 type Output struct {
@@ -251,14 +253,17 @@ func renderAtom(cfg config.SiteConfig, feed spec) (*Output, error) {
 		doc.Authors = []atomAuthor{{Name: strings.TrimSpace(cfg.Author)}}
 	}
 
+	needsFeedAuthor := len(items) == 0
 	for _, item := range items {
 		link := route.CanonicalURL(cfg.BaseURL, item.OutputRoute())
+		authors := atomEntryAuthors(item, cfg)
+		needsFeedAuthor = needsFeedAuthor || len(authors) == 0
 
 		doc.Entries = append(doc.Entries, atomEntry{
 			Title:      oneLine(item.Title),
 			Link:       atomLink{Href: link, Rel: "alternate", Type: "text/html"},
 			ID:         link,
-			Authors:    atomEntryAuthors(item, cfg),
+			Authors:    authors,
 			Categories: atomEntryCategories(item, cfg),
 			Published:  formatAtomDate(item.Date),
 			Updated:    formatAtomDate(itemUpdated(item)),
@@ -268,6 +273,11 @@ func renderAtom(cfg config.SiteConfig, feed spec) (*Output, error) {
 				Value: absolutizeHTML(item.BodyHTML, cfg.BaseURL, item.OutputRoute()),
 			},
 		})
+	}
+	if len(doc.Authors) == 0 && needsFeedAuthor {
+		// Atom requires a feed author when an entry has none. Use the site
+		// title as the publisher and preserve any explicitly named authors.
+		doc.Authors = []atomAuthor{{Name: oneLine(cfg.Title)}}
 	}
 
 	data, err := xml.MarshalIndent(doc, "", "  ")
@@ -500,34 +510,41 @@ func feedURL(baseURL, filename string) (string, error) {
 	return route.CanonicalURL(baseURL, "/"+filename), nil
 }
 
-var htmlURLRegex = regexp.MustCompile(`(?i)(href|src)=["']([^"']+)["']`)
-
 // resolveURL makes a page link absolute the way a browser resolves it.
-func resolveURL(baseURL, itemURL, rawURL string) string {
-	if strings.HasPrefix(rawURL, "data:") || strings.HasPrefix(rawURL, "#") || strings.HasPrefix(rawURL, "mailto:") {
-		return rawURL
+func resolveURL(page *url.URL, raw string) (string, bool) {
+	value := strings.TrimSpace(raw)
+	if value == "" || strings.HasPrefix(value, "#") || strings.HasPrefix(value, "//") {
+		return raw, false
 	}
-	rel, err := url.Parse(rawURL)
-	if err != nil || rel.Scheme != "" || rel.Host != "" {
-		return rawURL
+	rel, err := url.Parse(value)
+	if err != nil || rel.IsAbs() {
+		return raw, false
 	}
-	page, err := url.Parse(route.CanonicalURL(baseURL, itemURL))
-	if err != nil {
-		return rawURL
-	}
-	return page.ResolveReference(rel).String()
+	return page.ResolveReference(rel).String(), true
 }
 
-func absolutizeHTML(htmlStr string, baseURL string, itemURL string) string {
-	return htmlURLRegex.ReplaceAllStringFunc(htmlStr, func(match string) string {
-		parts := htmlURLRegex.FindStringSubmatch(match)
-		if len(parts) < 3 {
-			return match
+func absolutizeHTML(source, baseURL, itemURL string) string {
+	page, err := url.Parse(route.CanonicalURL(baseURL, itemURL))
+	if err != nil {
+		return source
+	}
+	resolve := func(value string) (string, bool) { return resolveURL(page, value) }
+	return htmlrefs.RewriteStartTags(source, nil, func(tag *html.Token) bool {
+		changed := false
+		for i, attr := range tag.Attr {
+			var replacement string
+			var ok bool
+			switch {
+			case attr.Key == "href" || attr.Key == "src":
+				replacement, ok = resolve(attr.Val)
+			case attr.Key == "srcset" && (tag.DataAtom == atom.Img || tag.DataAtom == atom.Source):
+				replacement, ok = htmlrefs.RewriteSrcset(attr.Val, resolve)
+			}
+			if ok {
+				tag.Attr[i].Val = replacement
+				changed = true
+			}
 		}
-		attr := parts[1]
-		rawURL := parts[2]
-
-		resolved := resolveURL(baseURL, itemURL, rawURL)
-		return fmt.Sprintf(`%s="%s"`, attr, resolved)
+		return changed
 	})
 }

@@ -32,6 +32,8 @@ type EmitOptions struct {
 	PlanOnly bool
 	// ReferencedImages limits generated variants to these output paths when set.
 	ReferencedImages map[string]bool
+	// SkipBundleVariant reports a derivative omitted after decoding a bundle image failed.
+	SkipBundleVariant func(path string)
 }
 
 func (opts EmitOptions) ctx() context.Context {
@@ -55,17 +57,9 @@ func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, opts Emit
 	if err := safepath.ValidateRelative("static directory", cfg.StaticDir, false); err != nil {
 		return nil, err
 	}
-	staticRoot, err := safepath.Join(siteRoot, cfg.StaticDir)
+	roots, err := themes.StaticDirs(siteRoot, cfg)
 	if err != nil {
 		return nil, err
-	}
-	themeRoots, err := themes.Dirs(siteRoot, cfg, "static")
-	if err != nil {
-		return nil, err
-	}
-	roots := []string{staticRoot}
-	for i := len(themeRoots) - 1; i >= 0; i-- {
-		roots = append(roots, themeRoots[i])
 	}
 	manifest := make(Manifest)
 	seen := map[string]bool{}
@@ -73,7 +67,7 @@ func EmitStatic(siteRoot string, cfg config.SiteConfig, emit EmitFile, opts Emit
 	var deferred error
 	images := NewImageBatch(cfg, opts)
 	if cfg.Pipeline.SCSS.Enabled {
-		err := emitSCSS(ctx, siteRoot, staticRoot, cfg, opts.DeferSass, func(rel, source string, data []byte) error {
+		err := emitSCSS(ctx, siteRoot, roots[0], cfg, opts.DeferSass, func(rel, source string, data []byte) error {
 			seen[rel] = true
 			if cfg.Pipeline.Fingerprint {
 				if !opts.DeferSass {

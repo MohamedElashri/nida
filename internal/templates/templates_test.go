@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"encoding/base64"
 	"html/template"
 	"image"
 	"image/png"
@@ -183,15 +184,18 @@ func TestAssetTemplateHelperRejectsTraversal(t *testing.T) {
 }
 
 func TestImagePresetTemplateHelpers(t *testing.T) {
+	root := t.TempDir()
+	writeTemplatePNG(t, root, "images/photo map.png", 700)
 	cfg := config.DefaultSiteConfig()
 	cfg.BaseURL = "https://example.com/blog/"
+	cfg.Pipeline.Images.Enabled = true
 
-	got, err := executeTemplateTextWithConfig(`{{ imagePresetSrcset "thumb" "images/photo.jpg" }}|{{ imagePresetSizes "thumb" }}`, nil, cfg)
+	got, err := executeTemplateTextWithSiteRoot(`{{ imagePresetSrcset "thumb" "images/photo%20map.png" }}|{{ imagePresetSizes "thumb" }}`, nil, root, cfg)
 	if err != nil {
 		t.Fatalf("execute image preset helpers: %v", err)
 	}
 
-	want := "/blog/images/photo.320w.jpg 320w, /blog/images/photo.640w.jpg 640w|(max-width: 700px) 50vw, 320px"
+	want := "/blog/images/photo%20map.320w.png 320w, /blog/images/photo%20map.640w.png 640w, /blog/images/photo%20map.png 700w|(max-width: 700px) 50vw, 320px"
 	if got != want {
 		t.Fatalf("unexpected preset output\nwant: %q\n got: %q", want, got)
 	}
@@ -357,7 +361,61 @@ func funcMap(siteRoot string, cfgs ...config.SiteConfig) template.FuncMap {
 
 func TestImageSrcsetSkipsWidthsWiderThanTheOriginal(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "static", "images", "small.png")
+	writeTemplatePNG(t, dir, "images/small.png", 300)
+	cfg := config.DefaultSiteConfig()
+	cfg.BaseURL = "https://example.com/blog/"
+	cfg.Pipeline.Images.Enabled = true
+	cfg.Pipeline.Images.Widths = []int{100, 400, 800}
+	got, err := executeTemplateTextWithSiteRoot(`{{ imageSrcset "images/small.png" }}|{{ imageSrcset "images/missing.png" }}|{{ resizeImage "images/small.png" 50 40 "" }}`, nil, dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(got, "|")
+	if len(parts) != 3 {
+		t.Fatalf("expected three helper results, got %q", got)
+	}
+	if parts[0] != "/blog/images/small.100w.png 100w, /blog/images/small.png 300w" {
+		t.Errorf("srcset = %q", parts[0])
+	}
+	if parts[1] != "" {
+		t.Errorf("srcset for a missing image = %q", parts[1])
+	}
+	if !strings.HasPrefix(parts[2], "/blog/processed_images/small.") {
+		t.Errorf("resizeImage = %q, want the base path", parts[2])
+	}
+
+	cfg.Pipeline.Images.Enabled = false
+	got, err = executeTemplateTextWithSiteRoot(`{{ imageSrcset "images/small.png" }}|{{ imageVariant "images/small.png" 100 }}`, nil, dir, cfg)
+	if want := "/blog/images/small.png 300w|/blog/images/small.100w.png"; err != nil || got != want {
+		t.Fatalf("disabled pipeline helpers returned %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestImageSrcsetUsesOnlyOriginalWebP(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "static"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A lossless 2x2 WebP, so the 1px width would otherwise qualify.
+	data, err := base64.StdEncoding.DecodeString("UklGRiwAAABXRUJQVlA4TB8AAAAvAUAAAB8gEEjeHzqN+RcQFPwf3fxHZA/gBgwR/Q8BAA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "static", "photo.webp"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.Images.Enabled = true
+	cfg.Pipeline.Images.Widths = []int{1}
+	got, err := executeTemplateTextWithSiteRoot(`{{ imageSrcset "photo.webp" }}`, nil, root, cfg)
+	if err != nil || got != "/photo.webp 2w" {
+		t.Fatalf("WebP srcset = %q, %v; want the original only", got, err)
+	}
+}
+
+func writeTemplatePNG(t *testing.T, root, name string, width int) {
+	t.Helper()
+	file := filepath.Join(root, "static", filepath.FromSlash(name))
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -365,27 +423,11 @@ func TestImageSrcsetSkipsWidthsWiderThanTheOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 300, 200))); err != nil {
+	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, width, 200))); err != nil {
+		_ = f.Close()
 		t.Fatal(err)
 	}
-	_ = f.Close()
-
-	cfg := config.DefaultSiteConfig()
-	cfg.BaseURL = "https://example.com/blog/"
-	cfg.Pipeline.Images.Widths = []int{100, 400, 800}
-	got, err := executeTemplateTextWithSiteRoot(`{{ imageSrcset "images/small.png" }}|{{ imageSrcset "images/missing.png" }}|{{ resizeImage "images/small.png" 50 40 "" }}`, nil, dir, cfg)
-	if err != nil {
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
-	}
-	parts := strings.Split(got, "|")
-	if parts[0] != "/blog/images/small.100w.png 100w, /blog/images/small.png 300w" {
-		t.Errorf("srcset = %q", parts[0])
-	}
-	// Without the file, every configured width is listed.
-	if !strings.Contains(parts[1], "missing.800w.png 800w") {
-		t.Errorf("srcset for a missing image = %q", parts[1])
-	}
-	if !strings.HasPrefix(parts[2], "/blog/processed_images/small.") {
-		t.Errorf("resizeImage = %q, want the base path", parts[2])
 	}
 }

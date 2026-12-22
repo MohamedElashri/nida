@@ -2,8 +2,7 @@ package templates
 
 import (
 	"fmt"
-	"image"
-	"os"
+	"net/url"
 	"path"
 	"path/filepath"
 	"slices"
@@ -12,9 +11,11 @@ import (
 	"sync"
 
 	"github.com/MohamedElashri/nida/internal/config"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 	"github.com/MohamedElashri/nida/internal/route"
 	"github.com/MohamedElashri/nida/internal/safepath"
 	"github.com/MohamedElashri/nida/internal/themes"
+	_ "golang.org/x/image/webp"
 )
 
 func assetURLFunc(cfg config.SiteConfig) func(string) (string, error) {
@@ -41,21 +42,19 @@ func imageVariantFunc(cfg config.SiteConfig) func(string, int) (string, error) {
 	}
 }
 
-func imageSrcsetFunc(siteRoot string, cfg config.SiteConfig) func(string) (string, error) {
-	widthOf := staticImageWidths(siteRoot, cfg)
+func imageSrcsetFunc(cfg config.SiteConfig, imageInfo func(string) pipeline.ImageMetadata) func(string) (string, error) {
 	return func(value string) (string, error) {
-		return imageSrcset(value, cfg.Pipeline.Images.Widths, cfg, widthOf)
+		return imageSrcset(value, cfg.Pipeline.Images.Widths, cfg, imageInfo)
 	}
 }
 
-func imagePresetSrcsetFunc(siteRoot string, cfg config.SiteConfig) func(string, string) (string, error) {
-	widthOf := staticImageWidths(siteRoot, cfg)
+func imagePresetSrcsetFunc(cfg config.SiteConfig, imageInfo func(string) pipeline.ImageMetadata) func(string, string) (string, error) {
 	return func(name, value string) (string, error) {
 		preset, ok := cfg.Pipeline.Images.Presets[strings.TrimSpace(name)]
 		if !ok {
 			return "", fmt.Errorf("unknown image preset %q", name)
 		}
-		return imageSrcset(value, preset.Widths, cfg, widthOf)
+		return imageSrcset(value, preset.Widths, cfg, imageInfo)
 	}
 }
 
@@ -69,85 +68,68 @@ func imagePresetSizesFunc(cfg config.SiteConfig) func(string) (string, error) {
 	}
 }
 
-// imageSrcset lists the width variants of a static image. The pipeline
-// only writes variants narrower than the original, so when the original's
-// width is known, wider ones are left out and the original is the last
-// candidate.
-func imageSrcset(value string, widths []int, cfg config.SiteConfig, widthOf func(string) int) (string, error) {
-	assetURL := assetURLFunc(cfg)
-	uniqueWidths := uniquePositiveWidths(widths)
-	if len(uniqueWidths) == 0 {
-		return "", fmt.Errorf("image srcset needs at least one width")
+// imageSrcset lists only the original and the variants the pipeline can
+// publish for a known static image.
+func imageSrcset(value string, widths []int, cfg config.SiteConfig, imageInfo func(string) pipeline.ImageMetadata) (string, error) {
+	assetPath, suffix, err := splitAssetPath(value)
+	if err != nil {
+		return "", err
 	}
-	original := 0
-	if assetPath, _, err := splitAssetPath(value); err == nil {
-		original = widthOf(assetPath)
+	if decoded, err := url.PathUnescape(assetPath); err == nil {
+		assetPath = decoded
+	}
+	info := imageInfo(assetPath)
+	if info.Width <= 0 {
+		return "", nil
 	}
 
+	basePath := config.BasePath(cfg.BaseURL)
+	escapedPath := route.EscapePath(assetPath)
+	original := joinBasePath(basePath, escapedPath) + strings.ReplaceAll(suffix, " ", "%20") + " " + strconv.Itoa(info.Width) + "w"
+	if !cfg.Pipeline.Images.Enabled || !info.Resizable {
+		return original, nil
+	}
+	uniqueWidths := uniquePositiveWidths(widths)
 	candidates := make([]string, 0, len(uniqueWidths)+1)
 	for _, width := range uniqueWidths {
-		if original > 0 && width >= original {
-			continue
+		if width < info.Width {
+			variant, err := imageVariantPath(escapedPath, width)
+			if err != nil {
+				return "", err
+			}
+			candidates = append(candidates, joinBasePath(basePath, variant)+" "+strconv.Itoa(width)+"w")
 		}
-		variant, err := imageVariantPath(value, width)
-		if err != nil {
-			return "", err
-		}
-		u, err := assetURL(variant)
-		if err != nil {
-			return "", err
-		}
-		candidates = append(candidates, u+" "+strconv.Itoa(width)+"w")
 	}
-	if original > 0 {
-		u, err := assetURL(value)
-		if err != nil {
-			return "", err
-		}
-		candidates = append(candidates, u+" "+strconv.Itoa(original)+"w")
-	}
+	candidates = append(candidates, original)
 	return strings.Join(candidates, ", "), nil
 }
 
-// staticImageWidths returns a cached lookup of the pixel width of a static
-// image, searching the site's static directory and then its themes', or 0
-// when the image is missing or unreadable.
-func staticImageWidths(siteRoot string, cfg config.SiteConfig) func(string) int {
-	var roots []string
-	if absSiteRoot, err := filepath.Abs(siteRoot); err == nil {
-		if root, err := safepath.Join(absSiteRoot, cfg.StaticDir); err == nil {
-			roots = append(roots, root)
-		}
-		if dirs, err := themes.Dirs(absSiteRoot, cfg, "static"); err == nil {
-			for i := len(dirs) - 1; i >= 0; i-- {
-				roots = append(roots, dirs[i])
-			}
-		}
-	}
+// staticImageMetadata looks up an image in static and theme directories.
+// It caches the zero value for missing or unrecognized images.
+func staticImageMetadata(siteRoot string, cfg config.SiteConfig) func(string) pipeline.ImageMetadata {
+	roots, _ := themes.StaticDirs(siteRoot, cfg)
 	var mu sync.Mutex
-	widths := map[string]int{}
-	return func(assetPath string) int {
+	images := map[string]pipeline.ImageMetadata{}
+	return func(assetPath string) pipeline.ImageMetadata {
 		mu.Lock()
 		defer mu.Unlock()
-		if width, ok := widths[assetPath]; ok {
-			return width
+		if info, ok := images[assetPath]; ok {
+			return info
 		}
-		width := 0
+		var info pipeline.ImageMetadata
 		for _, root := range roots {
 			file, err := safepath.Join(root, assetPath)
-			if err != nil || safepath.RejectSymlink(file) != nil {
+			if err != nil {
 				continue
 			}
-			if f, err := os.Open(file); err == nil {
-				if header, _, err := image.DecodeConfig(f); err == nil {
-					width = header.Width
-				}
+			if f, err := safepath.OpenFile(siteRoot, file); err == nil {
+				info = pipeline.ReadImageMetadata(f)
 				_ = f.Close()
 				break
 			}
 		}
-		widths[assetPath] = width
-		return width
+		images[assetPath] = info
+		return info
 	}
 }
 

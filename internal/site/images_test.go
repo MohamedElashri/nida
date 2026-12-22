@@ -9,6 +9,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/content"
+	"github.com/MohamedElashri/nida/internal/pipeline"
 )
 
 func writePNG(t *testing.T, path string, width, height int) {
@@ -63,14 +64,60 @@ func TestImageResolver(t *testing.T) {
 
 func TestImageResolverBundleSrcset(t *testing.T) {
 	root := t.TempDir()
-	writePNG(t, filepath.Join(root, "content", "posts", "trip", "map.png"), 900, 300)
+	writePNG(t, filepath.Join(root, "content", "posts", "trip", "trail map.png"), 900, 300)
 	cfg := config.DefaultSiteConfig()
 	cfg.BaseURL = "https://example.com/"
 	cfg.Pipeline.Images.Enabled = true
 
-	info, ok := newImageResolver(root, cfg).Image("map.png", &content.Page{IsBundle: true, BundleDir: "posts/trip"})
-	want := "map.480w.png 480w, map.768w.png 768w, map.png 900w"
+	info, ok := newImageResolver(root, cfg).Image("trail%20map.png?scale=full#map", &content.Page{IsBundle: true, BundleDir: "posts/trip"})
+	want := "trail%20map.480w.png 480w, trail%20map.768w.png 768w, trail%20map.png?scale=full#map 900w"
 	if !ok || info.Srcset != want {
 		t.Fatalf("srcset = %q, want %q", info.Srcset, want)
+	}
+}
+
+func TestImageResolverSkipsVariantsThatCannotBeResized(t *testing.T) {
+	root := t.TempDir()
+	page := &content.Page{IsBundle: true, BundleDir: "posts/trip"}
+	bundle := filepath.Join(root, "content", page.BundleDir)
+	writePNG(t, filepath.Join(bundle, "wide.png"), config.MaxImageDimension+1, 1)
+	large := filepath.Join(bundle, "large.png")
+	writePNG(t, large, 900, 1)
+	if err := os.Truncate(large, pipeline.MaxImageBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultSiteConfig()
+	cfg.Pipeline.Images.Enabled = true
+	resolver := newImageResolver(root, cfg)
+	for name, width := range map[string]int{"wide.png": config.MaxImageDimension + 1, "large.png": 900} {
+		info, ok := resolver.Image(name, page)
+		if !ok || info.Width != width || info.Height != 1 || info.Srcset != "" || info.Sizes != "" {
+			t.Errorf("%s: expected original dimensions without variants, got %+v (found: %v)", name, info, ok)
+		}
+	}
+}
+
+func TestImageResolverEscapedBasePath(t *testing.T) {
+	root := t.TempDir()
+	writePNG(t, filepath.Join(root, "static", "hero.png"), 500, 300)
+	cfg := config.DefaultSiteConfig()
+	cfg.BaseURL = "https://example.com/my%20blog/"
+	cfg.Pipeline.Images.Enabled = true
+
+	info, ok := newImageResolver(root, cfg).Image("/my%20blog/hero.png", nil)
+	want := "/my%20blog/hero.480w.png 480w, /my%20blog/hero.png 500w"
+	if !ok || info.Srcset != want {
+		t.Fatalf("srcset = %q, want %q", info.Srcset, want)
+	}
+}
+
+func TestImageResolverSkipsSymlinkedDirectories(t *testing.T) {
+	root := t.TempDir()
+	writePNG(t, filepath.Join(root, "static", "real", "photo.png"), 30, 20)
+	if err := os.Symlink(filepath.Join(root, "static", "real"), filepath.Join(root, "static", "alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if info, ok := newImageResolver(root, config.DefaultSiteConfig()).Image("/alias/photo.png", nil); ok {
+		t.Fatalf("read image metadata through a symlink: %+v", info)
 	}
 }

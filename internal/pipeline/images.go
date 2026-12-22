@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,7 +21,7 @@ import (
 
 // Limits that keep image processing from exhausting memory.
 const (
-	MaxImageDimension = 8192
+	MaxImageDimension = config.MaxImageDimension
 	MaxImagePixels    = 60_000_000
 	MaxImageBytes     = 50 << 20
 )
@@ -155,6 +156,30 @@ func ValidDimensions(width, height int) bool {
 		return false
 	}
 	return width <= MaxImagePixels/height
+}
+
+// ImageMetadata describes the original and whether its header and file size
+// qualify it for resizing. Decode failures leave the dimensions empty.
+type ImageMetadata struct {
+	Width, Height int
+	Resizable     bool
+}
+
+func ReadImageMetadata(file *os.File) ImageMetadata {
+	header, format, err := image.DecodeConfig(file)
+	if err != nil {
+		return ImageMetadata{}
+	}
+	meta := ImageMetadata{Width: header.Width, Height: header.Height}
+	if IsImageFile(file.Name()) && ValidDimensions(header.Width, header.Height) && resizableImageFormat(format) {
+		info, err := file.Stat()
+		meta.Resizable = err == nil && info.Size() <= MaxImageBytes
+	}
+	return meta
+}
+
+func resizableImageFormat(format string) bool {
+	return format == "jpeg" || format == "png" || format == "gif"
 }
 
 func variantName(rel string, width int) string {

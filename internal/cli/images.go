@@ -7,6 +7,8 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/htmlrefs"
 	"github.com/MohamedElashri/nida/internal/route"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // referencedImages finds image output paths before asset fingerprinting rewrites
@@ -57,4 +59,71 @@ func referencedImages(ctx context.Context, result buildResult) (map[string]bool,
 		}
 	}
 	return paths, nil
+}
+
+type skippedVariantFilter struct {
+	site  *url.URL
+	paths map[string]bool
+}
+
+func (f skippedVariantFilter) rewrite(pageRoute, source string, useDocumentBase bool) string {
+	if len(f.paths) == 0 {
+		return source
+	}
+	page, err := url.Parse(route.CanonicalURL(f.site.String(), pageRoute))
+	if err != nil {
+		return source
+	}
+	if useDocumentBase {
+		page = htmlrefs.DocumentBase(source, page)
+	}
+	keep := func(value string) bool {
+		ref, err := url.Parse(value)
+		if err != nil || ref.Path == "" {
+			return true
+		}
+		path, local := htmlrefs.OutputPath(f.site, page.ResolveReference(ref))
+		return !local || !f.paths[path]
+	}
+	return htmlrefs.RewriteStartTags(source, func(tag atom.Atom) bool {
+		return tag == atom.Img || tag == atom.Source
+	}, func(tag *html.Token) bool {
+		changed := false
+		for i := range tag.Attr {
+			if tag.Attr[i].Key == "srcset" {
+				if filtered, ok := htmlrefs.FilterSrcset(tag.Attr[i].Val, keep); ok {
+					tag.Attr[i].Val = filtered
+					changed = true
+				}
+			}
+		}
+		return changed
+	})
+}
+
+func rewriteFeedBodies(result buildResult, rewrite func(route, source string) string) {
+	if !result.cfg.Feed.Enabled && !result.cfg.RSS.Enabled {
+		return
+	}
+	bodies := map[string]string{}
+	for i := range result.state.Index.AllPages {
+		page := &result.state.Index.AllPages[i]
+		if filtered := rewrite(page.OutputRoute(), page.BodyHTML); filtered != page.BodyHTML {
+			page.BodyHTML = filtered
+			bodies[page.RelativePath] = filtered
+		}
+	}
+	for _, collection := range result.state.Index.Taxonomies {
+		if !collection.Feed {
+			continue
+		}
+		for _, term := range collection.Terms {
+			for i := range term.Items {
+				page := &term.Items[i]
+				if filtered, ok := bodies[page.RelativePath]; ok {
+					page.BodyHTML = filtered
+				}
+			}
+		}
+	}
 }

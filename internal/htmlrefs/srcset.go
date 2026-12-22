@@ -1,5 +1,7 @@
 package htmlrefs
 
+import "strings"
+
 // SrcsetURLs yields the byte range of each URL in a srcset attribute, leaving
 // descriptors and separators available to callers that rewrite the URLs.
 func SrcsetURLs(srcset string) func(func(start, end int) bool) {
@@ -44,4 +46,26 @@ func SrcsetURLs(srcset string) func(func(start, end int) bool) {
 
 func srcsetSpace(ch byte) bool {
 	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f'
+}
+
+// FilterSrcset removes candidates whose URLs fail keep and preserves the
+// descriptors of the candidates that remain.
+func FilterSrcset(srcset string, keep func(string) bool) (string, bool) {
+	var candidates []string
+	startOfPrevious, keepPrevious, changed := 0, false, false
+	appendPrevious := func(end int) {
+		if keepPrevious {
+			candidates = append(candidates, strings.TrimRight(srcset[startOfPrevious:end], ", \t\n\r\f"))
+		}
+	}
+	for start, end := range SrcsetURLs(srcset) {
+		appendPrevious(start)
+		startOfPrevious, keepPrevious = start, keep(srcset[start:end])
+		changed = changed || !keepPrevious
+	}
+	if !changed {
+		return srcset, false
+	}
+	appendPrevious(len(srcset))
+	return strings.Join(candidates, ", "), true
 }

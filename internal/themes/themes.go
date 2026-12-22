@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
@@ -73,6 +74,19 @@ func Dirs(siteRoot string, cfg config.SiteConfig, sub string) ([]string, error) 
 		}
 	}
 	return dirs, nil
+}
+
+// StaticDirs returns static directories in lookup order: the site, then the
+// child theme through its ancestors. The site directory is also returned when
+// theme resolution fails, for callers that use best-effort image metadata.
+func StaticDirs(siteRoot string, cfg config.SiteConfig) ([]string, error) {
+	local, err := safepath.Join(siteRoot, cfg.StaticDir)
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := Dirs(siteRoot, cfg, "static")
+	slices.Reverse(dirs)
+	return append([]string{local}, dirs...), err
 }
 
 // MergeExtra layers theme [extra] tables parent first, then the site's

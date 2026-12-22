@@ -49,11 +49,8 @@ func resizeImageFunc(siteRoot string, cfg config.SiteConfig, outputs *ImageOutpu
 	outputDir := filepath.Join(absRoot, cfg.OutputDir)
 	publicationDir := safepath.PublicationStatePath(outputDir)
 	roots := sync.OnceValue(func() []string {
-		roots := []string{absRoot, filepath.Join(absRoot, cfg.StaticDir)}
-		themeRoots, _ := themes.Dirs(absRoot, cfg, "static")
-		for i := len(themeRoots) - 1; i >= 0; i-- {
-			roots = append(roots, themeRoots[i])
-		}
+		staticDirs, _ := themes.StaticDirs(absRoot, cfg)
+		roots := append([]string{absRoot}, staticDirs...)
 		return append(roots, filepath.Join(absRoot, cfg.ContentDir))
 	})
 
@@ -113,9 +110,10 @@ func (outputs *ImageOutputs) resize(root string, roots []string, outputDir, publ
 }
 
 func readImageSource(siteRoot string, roots []string, outputDir, publicationDir, rel string) []byte {
+	generatedRoots := []string{outputDir, publicationDir}
 	for _, root := range roots {
 		candidate, err := safepath.Join(root, rel)
-		if err != nil || withinImageRoot(outputDir, candidate) || withinImageRoot(publicationDir, candidate) {
+		if err != nil || pathUnderAnyRoot(generatedRoots, candidate) {
 			continue
 		}
 		file, err := safepath.OpenFile(siteRoot, candidate)
@@ -130,11 +128,6 @@ func readImageSource(siteRoot string, roots []string, outputDir, publicationDir,
 		return nil
 	}
 	return nil
-}
-
-func withinImageRoot(root, candidate string) bool {
-	rel, err := filepath.Rel(root, candidate)
-	return err == nil && !safepath.Escapes(rel)
 }
 
 func imageFormats(requested, source string) (extension, encoding string) {

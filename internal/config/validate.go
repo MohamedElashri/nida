@@ -3,9 +3,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/bundled"
@@ -118,22 +120,16 @@ func Validate(cfg SiteConfig) error {
 		problems = append(problems, "pipeline.images.png_compression must be default or fast")
 	}
 	if cfg.Pipeline.Images.Enabled {
-		for _, width := range cfg.Pipeline.Images.Widths {
-			if width <= 0 {
-				problems = append(problems, "pipeline.images.widths values must be greater than 0")
-				break
-			}
+		if !validImageWidths(cfg.Pipeline.Images.Widths) {
+			problems = append(problems, fmt.Sprintf("pipeline.images.widths values must be between 1 and %d", MaxImageDimension))
 		}
-		for name, preset := range cfg.Pipeline.Images.Presets {
+		for _, name := range slices.Sorted(maps.Keys(cfg.Pipeline.Images.Presets)) {
 			if strings.TrimSpace(name) == "" {
 				problems = append(problems, "pipeline.images.presets names must not be empty")
 				continue
 			}
-			for _, width := range preset.Widths {
-				if width <= 0 {
-					problems = append(problems, "pipeline.images.presets."+name+".widths values must be greater than 0")
-					break
-				}
+			if !validImageWidths(cfg.Pipeline.Images.Presets[name].Widths) {
+				problems = append(problems, fmt.Sprintf("pipeline.images.presets.%s.widths values must be between 1 and %d", name, MaxImageDimension))
 			}
 		}
 	}
@@ -143,6 +139,10 @@ func Validate(cfg SiteConfig) error {
 	}
 
 	return errors.New(strings.Join(problems, "; "))
+}
+
+func validImageWidths(widths []int) bool {
+	return !slices.ContainsFunc(widths, func(width int) bool { return width < 1 || width > MaxImageDimension })
 }
 
 // outputOverlaps reports source directories that output_dir would delete.

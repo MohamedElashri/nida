@@ -2,6 +2,15 @@ package pipeline
 
 import "testing"
 
+func TestHTMLFragmentRewriterUsesArticleDirectory(t *testing.T) {
+	rewrite := HTMLFragmentRewriter("https://example.com/docs/", Manifest{"posts/image.png": "posts/image.hash.png"})
+	const source = `<img srcset="../image.png?width=1#detail 1x">`
+	const want = `<img srcset="../image.hash.png?width=1#detail 1x">`
+	if got := rewrite("/posts/article/", source); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestRewriteHTMLPreservesBasePath(t *testing.T) {
 	manifest := Manifest{
 		"style.css": "style.12345678.css",

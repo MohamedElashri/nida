@@ -218,6 +218,7 @@ func (s Set) Execute(name string, data any) (string, error) {
 }
 
 func funcMapWith(siteRoot string, cfg config.SiteConfig, tr i18n.Translations, images *ImageOutputs) template.FuncMap {
+	imageInfo := staticImageMetadata(siteRoot, cfg)
 	return template.FuncMap{
 		"t":                 tr.T,
 		"formatDate":        formatDate,
@@ -244,8 +245,8 @@ func funcMapWith(siteRoot string, cfg config.SiteConfig, tr i18n.Translations, i
 		"asset":             assetURLFunc(cfg),
 		"assetURL":          assetURLFunc(cfg),
 		"imageVariant":      imageVariantFunc(cfg),
-		"imageSrcset":       imageSrcsetFunc(siteRoot, cfg),
-		"imagePresetSrcset": imagePresetSrcsetFunc(siteRoot, cfg),
+		"imageSrcset":       imageSrcsetFunc(cfg, imageInfo),
+		"imagePresetSrcset": imagePresetSrcsetFunc(cfg, imageInfo),
 		"imagePresetSizes":  imagePresetSizesFunc(cfg),
 		"readFile":          readFileFunc(siteRoot, cfg),
 		"resizeImage":       resizeImageFunc(siteRoot, cfg, images),

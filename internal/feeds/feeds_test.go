@@ -1,6 +1,8 @@
 package feeds
 
 import (
+	"encoding/xml"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +45,28 @@ func TestGenerateGolden(t *testing.T) {
 	}
 	if string(out.Content) != string(want) {
 		t.Fatalf("golden mismatch\nwant:\n%s\ngot:\n%s", string(want), string(out.Content))
+	}
+}
+
+func TestAtomSuppliesPublisherWhenAnEntryHasNoAuthor(t *testing.T) {
+	cfg := config.DefaultSiteConfig()
+	cfg.BaseURL = "https://example.com/"
+	cfg.Title = "Example Journal"
+	index := site.SiteIndex{AllPages: []content.Page{
+		{Title: "Unsigned article", URL: "/unsigned/"},
+		{Title: "Guest article", URL: "/guest/", Extra: map[string]any{"authors": []string{"Guest Author"}}},
+	}}
+	out, err := Generate(cfg, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc atomDocument
+	if err := xml.Unmarshal(out.Content, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Authors) != 1 || doc.Authors[0].Name != cfg.Title || len(doc.Entries) != 2 ||
+		len(doc.Entries[1].Authors) != 1 || doc.Entries[1].Authors[0].Name != "Guest Author" {
+		t.Fatalf("expected the publisher fallback and the explicit entry author, got %+v", doc)
 	}
 }
 
@@ -283,7 +307,7 @@ func mustDate(t *testing.T, value string) time.Time {
 }
 
 func TestResolveURLUnderSubpath(t *testing.T) {
-	base := "https://example.com/docs/"
+	page := &url.URL{Scheme: "https", Host: "example.com", Path: "/docs/posts/a/"}
 	cases := map[string]string{
 		"/docs/guide/":  "https://example.com/docs/guide/",
 		"shot.png":      "https://example.com/docs/posts/a/shot.png",
@@ -292,8 +316,40 @@ func TestResolveURLUnderSubpath(t *testing.T) {
 		"https://x.org": "https://x.org",
 	}
 	for raw, want := range cases {
-		if got := resolveURL(base, "/posts/a/", raw); got != want {
+		if got, _ := resolveURL(page, raw); got != want {
 			t.Errorf("resolveURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestFeedsAbsolutizeResponsiveImages(t *testing.T) {
+	const text = `<p>The example says src='sample.png'.</p><!-- src='comment.png' -->`
+	const links = `<a href='#details'>Details</a><a href='mailto:reader@example.com'>Email</a><a href='//cdn.example.com/notes'>Notes</a>`
+	const images = `<picture><source srcset='photo.png?size=small&amp;view=wide 100w, https://cdn.example.com/photo.png 200w'><img src='photo.png' alt='The "map"' srcset='photo.png 1x, data:image/png;base64,AA== 2x'></picture>`
+	const want = text + links + `<picture><source srcset="https://example.com/docs/posts/map/photo.png?size=small&amp;view=wide 100w, https://cdn.example.com/photo.png 200w"><img src="https://example.com/docs/posts/map/photo.png" alt="The &#34;map&#34;" srcset="https://example.com/docs/posts/map/photo.png 1x, data:image/png;base64,AA== 2x"></picture>`
+	cfg := config.DefaultSiteConfig()
+	cfg.BaseURL = "https://example.com/docs/"
+	cfg.RSS.Enabled = true
+	index := site.SiteIndex{AllPages: []content.Page{{
+		Title: "Map", URL: "/posts/map/", BodyHTML: text + links + images,
+	}}}
+	outputs, err := GenerateAll(cfg, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 2 {
+		t.Fatalf("got %d feeds, want Atom and RSS", len(outputs))
+	}
+	for _, out := range outputs {
+		var doc struct {
+			AtomContent string `xml:"entry>content"`
+			RSSContent  string `xml:"channel>item>encoded"`
+		}
+		if err := xml.Unmarshal(out.Content, &doc); err != nil {
+			t.Fatalf("decode %s: %v", out.Filename, err)
+		}
+		if got := doc.AtomContent + doc.RSSContent; got != want {
+			t.Errorf("%s content:\ngot  %s\nwant %s", out.Filename, got, want)
 		}
 	}
 }
