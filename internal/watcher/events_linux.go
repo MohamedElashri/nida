@@ -170,10 +170,12 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 						// watch is added send none either. Each directory is
 						// watched before it is listed, so every file is
 						// either reported here or sends its own event.
-						stopped := false
-						_ = filepath.WalkDir(fullPath, func(path string, d fs.DirEntry, err error) error {
+						walkErr := filepath.WalkDir(fullPath, func(path string, d fs.DirEntry, err error) error {
 							if err != nil {
-								return nil
+								if os.IsNotExist(err) {
+									return nil
+								}
+								return err
 							}
 							if shouldSkipPath(path, outputRoot) {
 								if d.IsDir() {
@@ -182,15 +184,22 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 								return nil
 							}
 							if d.IsDir() {
-								return addWatch(path)
+								err := addWatch(path)
+								if os.IsNotExist(err) {
+									return fs.SkipDir
+								}
+								return err
 							}
 							if !send(path, syscall.IN_MODIFY) {
-								stopped = true
 								return fs.SkipAll
 							}
 							return nil
 						})
-						if stopped {
+						if readerCtx.Err() != nil {
+							return
+						}
+						if walkErr != nil {
+							errorsCh <- fmt.Errorf("watch new directory %q: %w", fullPath, walkErr)
 							return
 						}
 					case raw.Mask&syscall.IN_MOVED_FROM != 0:

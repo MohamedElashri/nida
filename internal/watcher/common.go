@@ -39,10 +39,6 @@ func Run(ctx context.Context, opts Options) error {
 		opts.PollInterval = time.Second
 	}
 
-	if onReady := opts.OnReady; onReady != nil {
-		opts.OnReady = sync.OnceFunc(onReady)
-	}
-
 	if configPath := opts.ConfigPath; configPath != "" {
 		siteRoot, err := filepath.Abs(opts.SiteRoot)
 		if err != nil {
@@ -51,6 +47,7 @@ func Run(ctx context.Context, opts Options) error {
 		if !filepath.IsAbs(configPath) {
 			configPath = filepath.Join(siteRoot, configPath)
 		}
+		location := configWatchLocation(siteRoot, configPath)
 		previous, err := configFileState(configPath)
 		if err != nil {
 			return err
@@ -77,58 +74,81 @@ func Run(ctx context.Context, opts Options) error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchConfig(ctx, opts, siteRoot, configPath, previous)
+			watchConfig(ctx, opts, siteRoot, configPath, previous, location)
 		}()
 		defer func() {
 			cancel()
 			<-done
 		}()
-		return runSiteWatcher(ctx, opts)
+		return runSiteWatcher(ctx, opts, runEventWatcher)
 	}
-	return runSiteWatcher(ctx, opts)
+	return runSiteWatcher(ctx, opts, runEventWatcher)
 }
 
 var errEventOverflow = errors.New("filesystem event queue overflowed, switching to polling")
 
-func runSiteWatcher(ctx context.Context, opts Options) error {
-	err := runEventWatcher(ctx, opts)
-	if err == nil {
-		return nil
-	}
-	return runPollingAfterEventFailure(ctx, opts, err)
-}
-
-func runPollingAfterEventFailure(ctx context.Context, opts Options, err error) error {
-	if errors.Is(err, errEventOverflow) {
-		if opts.OnError != nil {
-			opts.OnError(err)
-		}
-		onReady := opts.OnReady
-		opts.OnReady = func() {
+func runSiteWatcher(ctx context.Context, opts Options, runEvents func(context.Context, Options) error) error {
+	onReady := opts.OnReady
+	ready := false
+	opts.OnReady = func() {
+		if !ready {
+			ready = true
 			if onReady != nil {
 				onReady()
 			}
+		}
+	}
+	err := runEvents(ctx, opts)
+	if err == nil || ctx.Err() != nil {
+		return nil
+	}
+	if ready || errors.Is(err, errEventOverflow) {
+		if opts.OnError != nil {
+			if !errors.Is(err, errEventOverflow) {
+				err = fmt.Errorf("filesystem event watcher failed, switching to polling: %w", err)
+			}
+			opts.OnError(err)
+		}
+		notifyReady := opts.OnReady
+		opts.OnReady = func() {
+			notifyReady()
 			// Polling has taken its initial snapshot. Rebuild to catch the
-			// changes that occurred before that snapshot.
-			opts.OnChange([]string{"."})
+			// changes that occurred before that snapshot, including any
+			// events still waiting to be delivered when the backend failed.
+			if ctx.Err() == nil {
+				opts.OnChange([]string{"."})
+			}
 		}
 	}
 	return runPollingWatcher(ctx, opts)
 }
 
-// A selected config can move from an in-tree path to an external one
-// when a symlink is retargeted while serving.
-func configNeedsSeparateWatch(siteRoot, configPath string) bool {
-	outside := func(root, path string) bool {
-		rel, err := filepath.Rel(root, path)
-		return err != nil || safepath.Escapes(rel) || shouldSkipPath(path, "")
+type configLocation struct {
+	path     string
+	separate bool
+}
+
+// configWatchLocation resolves the selected config and records whether its
+// edits can occur outside the site watcher. Comparing locations also detects
+// a symlink retargeted outside the site to a different file inside it.
+func configWatchLocation(siteRoot, configPath string) configLocation {
+	rel, err := filepath.Rel(siteRoot, configPath)
+	if err != nil || safepath.Escapes(rel) || shouldSkipPath(configPath, "") {
+		return configLocation{path: configPath, separate: true}
 	}
-	if outside(siteRoot, configPath) {
-		return true
+	realSite, err := filepath.EvalSymlinks(siteRoot)
+	if err != nil {
+		return configLocation{path: configPath}
 	}
-	realSite, siteErr := filepath.EvalSymlinks(siteRoot)
-	realConfig, configErr := filepath.EvalSymlinks(configPath)
-	return siteErr == nil && configErr == nil && outside(realSite, realConfig)
+	realConfig, err := filepath.EvalSymlinks(configPath)
+	if err != nil {
+		return configLocation{path: filepath.Join(realSite, rel)}
+	}
+	realRel, err := filepath.Rel(realSite, realConfig)
+	return configLocation{
+		path:     realConfig,
+		separate: err != nil || safepath.Escapes(realRel) || shouldSkipPath(realConfig, ""),
+	}
 }
 
 func configFileState(path string) (os.FileInfo, error) {
@@ -139,8 +159,7 @@ func configFileState(path string) (os.FileInfo, error) {
 	return info, err
 }
 
-func watchConfig(ctx context.Context, opts Options, siteRoot, path string, previous os.FileInfo) {
-	separate := configNeedsSeparateWatch(siteRoot, path)
+func watchConfig(ctx context.Context, opts Options, siteRoot, path string, previous os.FileInfo, location configLocation) {
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -160,21 +179,29 @@ func watchConfig(ctx context.Context, opts Options, siteRoot, path string, previ
 				previous.ModTime().Equal(current.ModTime()) && previous.Size() == current.Size() {
 				continue
 			}
-			if current != nil {
-				separate = configNeedsSeparateWatch(siteRoot, path)
+			if previous == nil && current == nil {
+				continue
 			}
-			if separate && (previous != nil || current != nil) {
+			nextLocation := configWatchLocation(siteRoot, path)
+			if location.separate || nextLocation.separate || location.path != nextLocation.path {
 				opts.OnChange([]string{path})
 			}
+			location = nextLocation
 			previous = current
 		}
 	}
 }
 
 func runPollingWatcher(ctx context.Context, opts Options) error {
+	if ctx.Err() != nil {
+		return nil
+	}
 	previous, err := snapshot(opts.SiteRoot, opts.OutputDir)
 	if err != nil {
 		return err
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 
 	if opts.OnReady != nil {
@@ -273,6 +300,9 @@ func resolveOutputRoot(absSiteRoot, outputDir string) (string, error) {
 
 func shouldSkipPath(path, outputDir string) bool {
 	cleanPath := filepath.Clean(path)
+	if strings.EqualFold(filepath.Base(cleanPath), safepath.PublicationLockPath) {
+		return true
+	}
 	if outputDir != "" {
 		state := safepath.PublicationStatePath(outputDir)
 		for _, generated := range []string{outputDir, state} {

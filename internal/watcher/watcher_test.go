@@ -2,8 +2,10 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -370,23 +372,118 @@ func TestRunTracksConfigAfterSymlinkRetarget(t *testing.T) {
 	}
 }
 
-func TestPollingRecoveryRequestsFullRebuildAfterOverflow(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var noticed, rebuilt bool
-	opts := Options{
-		SiteRoot:     t.TempDir(),
-		PollInterval: time.Millisecond,
-		OnError:      func(error) { noticed = true },
-		OnChange: func(paths []string) {
-			rebuilt = len(paths) == 1 && paths[0] == "."
-			cancel()
-		},
+func TestRunTracksConfigRetargetThroughExternalLink(t *testing.T) {
+	siteRoot, outside := t.TempDir(), t.TempDir()
+	first, second := filepath.Join(siteRoot, "first.toml"), filepath.Join(siteRoot, "second.toml")
+	for path, body := range map[string]string{first: "title = 'first'", second: "title = 'second'"} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := runPollingAfterEventFailure(ctx, opts, errEventOverflow); err != nil {
+	selected := filepath.Join(siteRoot, "config.toml")
+	link := filepath.Join(outside, "current.toml")
+	if err := os.Symlink(first, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(link, selected); err != nil {
 		t.Fatal(err)
 	}
-	if !noticed || !rebuilt {
-		t.Fatalf("overflow reported=%t, rebuild requested=%t", noticed, rebuilt)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready, events, done := make(chan struct{}), make(chan []string, 4), make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			SiteRoot: siteRoot, ConfigPath: selected, OutputDir: "public",
+			PollInterval: 20 * time.Millisecond,
+			OnReady:      func() { close(ready) },
+			OnChange: func(paths []string) {
+				select {
+				case events <- paths:
+				case <-ctx.Done():
+				}
+			},
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("watcher exited before readiness: %v", err)
+	case <-ctx.Done():
+		t.Fatal("watcher did not become ready")
+	}
+
+	replacement := filepath.Join(outside, "replacement.toml")
+	if err := os.Symlink(second, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, link); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case paths := <-events:
+		if !slices.Equal(paths, []string{selected}) {
+			t.Errorf("changed paths = %v, want the selected config", paths)
+		}
+	case err := <-done:
+		t.Fatalf("watcher exited before observing the config change: %v", err)
+	case <-ctx.Done():
+		t.Fatal("external link retarget did not notify the config watcher")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPollingRecoveryCatchesChangeBeforeInitialSnapshot(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{"native watch failure", errors.New("could not register new directory")},
+		{"event queue overflow", errEventOverflow},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			file := filepath.Join(root, "post.md")
+			if err := os.WriteFile(file, []byte("old content"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			var ready int
+			var noticed error
+			var paths []string
+			var observed []byte
+			opts := Options{
+				SiteRoot:     root,
+				PollInterval: time.Hour, // The initial snapshot absorbs the unreported change.
+				OnReady:      func() { ready++ },
+				OnError:      func(err error) { noticed = err },
+				OnChange: func(changed []string) {
+					paths = changed
+					var err error
+					observed, err = os.ReadFile(file)
+					if err != nil {
+						t.Error(err)
+					}
+					cancel()
+				},
+			}
+			failAfterChange := func(_ context.Context, opts Options) error {
+				opts.OnReady()
+				if err := os.WriteFile(file, []byte("new content"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return test.err
+			}
+			if err := runSiteWatcher(ctx, opts, failAfterChange); err != nil {
+				t.Fatal(err)
+			}
+			if ready != 1 || !errors.Is(noticed, test.err) || len(paths) != 1 || paths[0] != "." || string(observed) != "new content" {
+				t.Fatalf("ready=%d error=%v paths=%v content=%q", ready, noticed, paths, observed)
+			}
+		})
 	}
 }

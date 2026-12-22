@@ -345,11 +345,17 @@ func runBuild(stdout, stderr io.Writer, opts commandOptions) int {
 }
 
 func runServe(stdout, stderr io.Writer, opts commandOptions) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx, stdout, stderr, opts)
+}
+
+func serve(ctx context.Context, stdout, stderr io.Writer, opts commandOptions) int {
 	cfg, path, err := loadCommandConfig(opts)
 	if err != nil {
 		return writeCommandError(stderr, err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(ctx)
 	opts.buildContext = ctx
 	opts.imageCache = &pipeline.ImageVariantCache{}
 	opts.markdownCache = &markdown.PageCache{}
@@ -427,10 +433,17 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 		_, _ = fmt.Fprintf(stdout, "%s %s config=%s drafts=%t host=%s port=%d address=%s\n", stdoutColors.command("nida serve:"), stdoutColors.success("listening"), result.path, cfg.Drafts, cfg.Server.Host, cfg.Server.Port, stdoutColors.highlight(instance.Address))
 		return nil
 	}
-	reportRebuild := func(result buildResult) {
-		_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(result.state.Index.AllPages), len(result.state.Index.RouteRegistry), len(result.pages))
-	}
 	current := buildResult{cfg: activeConfig, path: path}
+	acceptBuild := func(next buildResult) error {
+		current = next
+		writeWarnings(stderr, next.cfg.Warnings)
+		if instance == nil {
+			return listen(current)
+		}
+		instance.Reload(output.PreviewMarker(absSiteRoot, current.cfg))
+		_, _ = fmt.Fprintf(stdout, "%s %s mode=full pages=%d routes=%d rendered=%d\n", stdoutColors.command("nida serve:"), stdoutColors.success("rebuild complete"), len(next.state.Index.AllPages), len(next.state.Index.RouteRegistry), len(next.pages))
+		return nil
+	}
 	if output.CanServePublished(absSiteRoot, outputDir, activeConfig) {
 		if _, err := output.CheckPlan(absSiteRoot, activeConfig, path); err != nil {
 			return writeCommandError(stderr, err)
@@ -443,55 +456,88 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 		_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "building initial site")
 	}
 
+	var retryTimer *time.Timer
+	var retry <-chan time.Time
+	var retryDelay time.Duration
+	defer func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+	}()
+	retryPublication := func(err error) bool {
+		if !errors.Is(err, output.ErrPublicationBusy) {
+			if retry != nil {
+				retryTimer.Stop()
+				retry = nil
+			}
+			retryDelay = 0
+			return false
+		}
+		if retry == nil {
+			if retryDelay == 0 {
+				_, _ = fmt.Fprintf(stdout, "%s waiting for active publication: %v\n", stdoutColors.command("nida serve:"), err)
+				retryDelay = 100 * time.Millisecond
+			}
+			if retryTimer == nil {
+				retryTimer = time.NewTimer(retryDelay)
+			} else {
+				retryTimer.Reset(retryDelay)
+			}
+			retry = retryTimer.C
+			retryDelay = min(retryDelay*2, time.Second)
+		}
+		return true
+	}
+
 	next, err := publishSite(opts, activeConfig, path)
 	if ctx.Err() != nil {
 		return 0
 	}
-	if err != nil {
-		if instance == nil {
-			return writeCommandError(stderr, err)
-		}
-		_, _ = fmt.Fprintf(stderr, "%s initial rebuild failed: %v\n", stderrColors.error("error:"), err)
-	} else {
-		current = next
-		writeWarnings(stderr, next.cfg.Warnings)
-		if instance == nil {
-			if err := listen(current); err != nil {
+	if !retryPublication(err) {
+		if err != nil {
+			if instance == nil {
 				return writeCommandError(stderr, err)
 			}
-		} else {
-			instance.Reload(output.PreviewMarker(absSiteRoot, current.cfg))
-			reportRebuild(current)
+			_, _ = fmt.Fprintf(stderr, "%s initial rebuild failed: %v\n", stderrColors.error("error:"), err)
+		} else if err := acceptBuild(next); err != nil {
+			return writeCommandError(stderr, err)
 		}
 	}
 
 	for ctx.Err() == nil {
 		select {
 		case paths := <-changes:
-			if ctx.Err() != nil {
-				break
-			}
 			_, _ = fmt.Fprintf(stdout, "%s rebuild triggered by %s\n", stdoutColors.command("nida serve:"), strings.Join(paths, ", "))
-			next, err := rebuildSite(opts, current)
-			if ctx.Err() != nil {
-				break
-			}
-			if err != nil {
-				_, _ = fmt.Fprintf(stderr, "%s rebuild failed: %v\n", stderrColors.error("error:"), err)
-				continue
-			}
-			writeWarnings(stderr, next.cfg.Warnings)
-			current = next
-			instance.Reload(output.PreviewMarker(absSiteRoot, current.cfg))
-			reportRebuild(current)
+		case <-retry:
+			retry = nil
 		case err := <-watcherErrors:
 			_, _ = fmt.Fprintf(stderr, "%s watcher snapshot failed: %v\n", stderrColors.error("error:"), err)
+			continue
 		case err := <-watcherDone:
 			if err != nil {
 				return writeCommandError(stderr, fmt.Errorf("watcher failed: %w", err))
 			}
 			stop()
+			continue
 		case <-ctx.Done():
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		next, err := rebuildSite(opts, current)
+		if ctx.Err() != nil {
+			break
+		}
+		if retryPublication(err) {
+			continue
+		}
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "%s rebuild failed: %v\n", stderrColors.error("error:"), err)
+			continue
+		}
+		if err := acceptBuild(next); err != nil {
+			return writeCommandError(stderr, err)
 		}
 	}
 	_, _ = fmt.Fprintln(stdout, stdoutColors.command("nida serve:"), "shutting down")
