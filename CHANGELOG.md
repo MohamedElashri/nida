@@ -6,6 +6,7 @@ All notable changes to Nida are documented here.
 
 ### Changed
 * Replace experimental PEM site signing with OpenPGP signing through GnuPG. Pass an existing key's full primary fingerprint to `nida build --sign-key` and `nida verify --key`. The `nida keygen` command has been removed. Rebuild and sign again to migrate a PEM-signed release.
+* Temporarily pause signing and verification for Nida's own GitHub Pages deployment.
 
 ### Security
 * Require Go 1.26.12 for standard-library security fixes in file handling, HTML rendering, and HTTP.

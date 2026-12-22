@@ -113,9 +113,7 @@ After that, a workflow can upload and deploy the generated site.
 
 ## Workflow shape
 
-This example shows a basic Pages build and deployment. Nida's docs add signing and verification in their [repository workflow](https://github.com/MohamedElashri/nida/blob/main/.github/workflows/pages.yml).
-
-The flow is:
+The [Nida Pages workflow](https://github.com/MohamedElashri/nida/blob/main/.github/workflows/pages.yml) follows this sequence.
 
 ```text
 main branch source files
@@ -197,26 +195,6 @@ For a separate site repository, install Nida in the build job and use the `nida`
 
 > [!NOTE]
 > `actions/checkout` fetches a single commit by default. With `updated_from_git = true`, a shallow checkout can give pages the same apparent update date. Set `fetch-depth: 0` as shown above.
-
-## Nida docs signing
-
-The Nida Pages workflow signs the production build on `main`, verifies it before upload, and checks the live docs against the release ID from that build. Signed docs link to `trust.html` in the footer.
-
-Maintainer setup before enabling the workflow on `main`:
-
-1. Use a dedicated OpenPGP signing key that GnuPG can unlock without prompting in CI. In GitHub, create the `docs-signing` environment, restrict deployments to the `main` branch, and set its `NIDA_DOCS_PGP_KEY` secret to the armored private key.
-2. Set the `NIDA_DOCS_PGP_FINGERPRINT` repository variable to the full primary fingerprint so both jobs can use it.
-3. Add the matching armored public key at `docs/publisher.pub.asc` in the source repository. Supply all three values before the first deployment with OpenPGP signing.
-
-From a trusted checkout of the Nida repository, inspect the public key for its full primary fingerprint, then verify the deployed site.
-
-```bash
-gpg --show-keys --with-fingerprint docs/publisher.pub.asc
-gpg --import docs/publisher.pub.asc
-go run ./cmd/nida verify --key FINGERPRINT https://melashri.net/nida/
-```
-
-Local builds, previews, and ordinary CI checks can run without the signing setup.
 
 ## Other hosts
 
