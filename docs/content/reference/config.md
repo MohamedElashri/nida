@@ -29,12 +29,12 @@ Nida warns about keys it does not recognize, for example `warning: unknown confi
 | `description` | string | empty | Site description used by templates and generated metadata. |
 | `language` | string | `en` | Site language. Also used for document direction detection. |
 | `author` | string | empty | Site author. |
-| `content_dir` | string | `content` | Directory containing Markdown content. Generated output and its staging directory are excluded from content discovery. When the site root is the content directory, discovery also skips the configured templates, static files, themes and data directories, translations, archetypes, version control metadata, and earlier output trees identified by a matching publication marker. Rebuild older output trees to record their marker. If you reuse a generated directory in place as content, remove its `.nida-publication` file. |
+| `content_dir` | string | `content` | Directory containing Markdown content. Generated output and its staging directory are excluded from content discovery. When the site root is the content directory, discovery also skips the configured templates, static files, themes and data directories, translations, archetypes, version control metadata, and earlier output trees identified by a matching publication marker. If you reuse a generated directory in place as content, remove its `.nida-publication` file. |
 | `template_dir` | string | `templates` | Directory containing site templates. |
 | `static_dir` | string | `static` | Directory containing static assets, relative to the site root. Use a dedicated subdirectory. |
 | `output_dir` | string | `public` | Directory where generated output is written. Keep it separate from source directories and the selected config file. |
 | `themes_dir` | string | `themes` | Directory containing available themes. |
-| `data_dir` | string | `data` | Directory of TOML, JSON, and YAML files exposed to templates as `.Data`. |
+| `data_dir` | string | `data` | Directory of TOML, JSON, and YAML files exposed to templates as `.Data`. Symlinked paths are rejected. |
 | `theme` | string | empty | Theme name under `themes_dir`. Empty means use site templates/static directly. |
 | `paginate` | integer | `10` | Default pagination size. Must be greater than zero. |
 | `drafts` | boolean | `false` | Include draft content when building. |
@@ -45,6 +45,10 @@ Nida warns about keys it does not recognize, for example `warning: unknown confi
 | `minify_html` | boolean | `false` | Minify rendered HTML output. |
 | `syntax_theme` | string | `github` | [Chroma style](https://xyproto.github.io/splash/docs/) for the `syntaxCSS` template function. Code blocks are rendered with `z-` CSS classes, so a theme must include highlighting CSS, either a static stylesheet or `<style>{{ syntaxCSS }}</style>`. |
 | `extra` | table | empty | Custom values available to templates as `.Config.Extra`. |
+
+When `template_dir` or `data_dir` is the site root, Nida skips the current output, its staging directory, and earlier output trees with a matching publication marker. A root-level template scan also skips the dedicated content, static, data, and theme directories. When `themes_dir` is the site root, Nida loads the selected and inherited themes as separate template layers and protects their directories from publication.
+
+When any of `content_dir`, `template_dir`, `data_dir`, or `themes_dir` is the site root, `build` and `check` require an existing nonempty `output_dir` to have both a Nida publication marker and its matching journal. Choose a new or empty destination when switching from an unmarked output tree.
 
 ## Markdown
 

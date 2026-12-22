@@ -59,7 +59,9 @@ nida build ./my-site
 nida build --site ./my-site
 ```
 
-Nida stages output next to the destination and replaces it after the build succeeds. It keeps publication state in a sibling named `.nida-build-<output-name>` so the next build can recover if a process stops during replacement. Keep site inputs and the selected config outside this directory.
+Nida stages output next to the destination and replaces it after the build succeeds. It keeps publication state in a sibling named `.nida-build-<output-name>` so the next build can recover if a process stops during replacement. Keep site inputs, nested sites, and the selected config outside these directories.
+
+Sites with root-level source directories can build into a new or empty destination or replace output that Nida already marked as a publication.
 
 Flags:
 
@@ -120,7 +122,9 @@ Flags:
 - `--port`, `-p`: override the configured server port
 - `--compile-sass` runs the local Sass compiler for enabled entry points on trusted sites.
 
-Preview can serve existing output during the initial refresh when its publication marker matches the selected base URL and draft and future settings. Rebuilds reuse unchanged Markdown within the preview session and responsive image variants from the publication cache. Ctrl+C cancels the build and closes preview.
+Preview can serve existing output during the initial refresh when its publication marker matches the site root, selected base URL, and draft and future settings. Output from an older marker is refreshed before preview starts. Rebuilds reuse unchanged Markdown within the preview session and responsive image variants from the publication cache. Ctrl+C cancels the build and closes preview.
+
+With live reload enabled, HTML response lengths, byte ranges, and cache validation include the injected script. Other assets stream with caching disabled. A browser that connects after a rebuild refreshes if it is still displaying an earlier version. Visiting a base URL path such as `/blog` redirects to `/blog/` so relative links resolve correctly.
 
 On Linux, preview uses a shorter wait for completed writes and atomic saves. Files that stay open after a write still trigger a refresh.
 

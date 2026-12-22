@@ -7,6 +7,30 @@ All notable changes to Nida are documented here.
 ### Changed
 * Replace experimental PEM site signing with OpenPGP signing through GnuPG. Pass an existing key's full primary fingerprint to `nida build --sign-key` and `nida verify --key`. The `nida keygen` command has been removed. Rebuild and sign again to migrate a PEM-signed release.
 
+### Security
+* Require Go 1.26.12 for standard-library security fixes in file handling, HTML rendering, and HTTP.
+* Keep CSS includes, data files, image metadata, archetypes, and migration source files inside their intended roots. Reject circular or excessive inline CSS includes and report skipped special files during migration.
+* Require SHA-256 verification before installing a downloaded binary. Fetch releases over HTTPS and unpack the binary in a private temporary directory.
+* Serialize publication per site and per output directory. Reject overlapping output trees, protect nested sites and root-level inputs, and preserve recovery backups when the destination is ambiguous.
+* Restrict loopback previews to local HTTP host names and serve only output whose publication marker matches both the site and preview settings.
+* Reject external link URLs with credentials and keep query strings out of diagnostics and redirect referrers.
+
+### Fixed
+* Skip current and previously published output during root-level source discovery. Validate links on draft-marked sections that will still be published.
+* Catch up on source changes when a running native watcher falls back to polling.
+* Preserve URL encoding in Markdown image candidates and resolve relative responsive image URLs in feeds against the article URL. Reject ambiguous image preset names and out-of-range widths during configuration validation.
+* Preserve a page's default route when it cannot keep its old route during migration. Report portable output filename conflicts before writing migrated files.
+* Reserve listing pagination, the built-in `404.html`, and generated asset paths such as compiled stylesheets when migrating old URLs.
+* Report case, Unicode, and file-versus-directory conflicts between proposed old URLs and page outputs during migration. Retry dependent moves together when a conflicting claim falls back to its default path.
+* Use the live-reloaded HTML for preview response lengths, byte ranges, and cache validation. Detect missed reloads and escape the injected script URL. Stream assets without stale timestamp validation and redirect bare preview mount paths to their trailing-slash form.
+* Keep installed theme templates and other configured source directories out of the site's root-level template scan. Prevent `readFile` from reading generated publications.
+* Omit responsive variants for oversized bundle images, remove unavailable candidates when a bundle image fails decoding, and allow whitespace-trimmed overrides of built-in image presets.
+* Keep release candidates out of the default installer and stable Homebrew formula. Verify a staged binary's version before replacing an installation.
+* Use the asset fingerprint manifest in Atom and RSS article markup. Resolve encoded CSS URLs without rewriting CSS comments or displayed strings.
+* Use the site title as the Atom publisher when a feed needs an author and the site author is unset.
+* Keep pending preview rebuilds when another publication holds the lock, and detect when a config symlink chain resolves to a different file.
+* Check outbound HTTP and HTTPS links in section content and resolve links that omit their scheme against the configured site scheme.
+
 ## [0.8.11] - 2026-12-18
 
 ### Added

@@ -43,10 +43,10 @@ Flags shared by commands are registered by `addSiteFlags` (`--site`, `--config`)
 1. `loadCommandConfig` loads config, collects unknown-key warnings, and applies command-line overrides.
 2. `publishSite` opens a staging tree and starts a shared output plan. `site.LoadForBuild` discovers and filters content, applies optional Git dates and diagnostics, renders Markdown in parallel, and builds the site index.
 3. `render.RenderSiteWithImages` loads templates and data files, then renders sections, content pages (in parallel), taxonomy pages, and the 404 page. Shortcodes and layouts send generated image derivatives to the plan as they render.
-4. `emitSite` claims rendered page paths, then stages static assets and builds the fingerprint manifest. It rewrites matching references in static HTML in staging and in rendered pages before writing them.
-5. Generated artifacts and bundle resources claim paths in the same plan. Image diagnostics, when enabled, check the completed plan.
+4. `emitSite` claims rendered page paths, stages static assets, and builds the fingerprint manifest. Bundle resources claim paths in the same plan. If a bundle image fails decoding, Nida removes its unavailable responsive candidates from rendered pages and feed bodies.
+5. Nida applies asset fingerprints to page and feed references and writes the rendered pages and generated artifacts. Feed references resolve against their article URL. Image diagnostics, when enabled, check the completed plan.
 6. With the experimental `--sign-key` flag, the build stages the release information page, hashes the final staged files, and uses GnuPG to sign the manifest with the selected OpenPGP key. The information page, manifest, and signature claim their output paths through the same plan.
-7. A successful build replaces the output directory. A publication lock serializes writers, and the sibling journal lets the next build recover from an interruption.
+7. A successful build replaces the output directory. Site and destination locks protect concurrent builds. Nida checks for published ancestors, overlapping targets, and nested sites with a `config.toml` and recognizable sources before replacement. With root-level inputs, it replaces a nonempty directory only when both the journal and the output identify it as a Nida publication. After an interrupted replacement, an empty destination can be replaced by the backup. If a nonempty destination's ownership or promotion is ambiguous, Nida preserves the destination and the backup and reports both paths.
 
 `runBuild` prints the page and route counts and the elapsed time. The returned `buildResult` holds the config, config path, `site.State`, and rendered pages; serve mode keeps it as the baseline for rebuilds.
 
