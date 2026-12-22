@@ -140,6 +140,13 @@ func runEventWatcher(ctx context.Context, opts Options) error {
 					return
 				}
 
+				if watches[int(raw.Wd)] == absSiteRoot &&
+					raw.Mask&(syscall.IN_MOVE_SELF|syscall.IN_DELETE_SELF|syscall.IN_UNMOUNT|syscall.IN_IGNORED) != 0 {
+					// There is no parent watch to discover the replacement root.
+					errorsCh <- fmt.Errorf("watched site root %q moved or was removed", absSiteRoot)
+					return
+				}
+
 				if raw.Mask&syscall.IN_IGNORED != 0 {
 					// The directory was deleted or unwatched; forget it so a
 					// directory created at the same path is watched again.
