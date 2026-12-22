@@ -33,3 +33,4 @@ third_party/js/node_modules/
 
 # Output publication state
 .nida-build-*/
+.nida-publish.lock

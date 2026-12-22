@@ -2,21 +2,26 @@ package server
 
 import (
 	"bytes"
-	"cmp"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	htmlstd "html"
 	"io"
 	"io/fs"
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MohamedElashri/nida/internal/safepath"
@@ -24,19 +29,27 @@ import (
 )
 
 type Instance struct {
-	Address  string
-	server   *http.Server
-	listener net.Listener
-	reloader *reloadBroker
+	Address           string
+	server            *http.Server
+	listener          net.Listener
+	reloader          *reloadBroker
+	publicationMarker *atomic.Pointer[string]
 }
 
-func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveReload bool, reloader *reloadBroker) (http.Handler, error) {
+func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveReload bool, reloader *reloadBroker, publicationMarker *atomic.Pointer[string]) (http.Handler, error) {
 	absOutputDir, err := filepath.Abs(outputDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve output directory %q: %w", outputDir, err)
 	}
 
 	fileHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the generation before opening the output. A publication that
+		// races with this request may schedule one extra reload, but a page
+		// from the previous tree cannot claim to be from the new generation.
+		var generation string
+		if injectLiveReload && reloader != nil {
+			generation = reloader.currentGeneration()
+		}
 		output, err := safepath.OpenDirectory(siteRoot, absOutputDir)
 		if os.IsNotExist(err) {
 			http.NotFound(w, r)
@@ -46,19 +59,25 @@ func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveRel
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		defer output.Close()
-		files := noSymlinkFS{root: output}
+		defer func() { _ = output.Close() }()
+		if publicationMarker != nil && !matchesPublication(output, publicationMarker.Load()) {
+			http.Error(w, "Preview output does not match the current build settings", http.StatusServiceUnavailable)
+			return
+		}
+		var files http.FileSystem = noSymlinkFS{root: output}
+		if injectLiveReload {
+			files = liveReloadFS{FileSystem: files, basePath: basePath, generation: generation, header: w.Header()}
+		}
 		response := &previewResponse{
 			ResponseWriter: w,
-			rewriteHTML:    injectLiveReload && r.Method == http.MethodGet,
 			custom404:      r.URL.Path != "/404.html",
 		}
 		http.FileServer(files).ServeHTTP(response, r)
 		if response.status == http.StatusNotFound && response.custom404 &&
-			serveNotFound(w, r, files, injectLiveReload, basePath) {
+			serveNotFound(w, r, files) {
 			return
 		}
-		response.finish(basePath)
+		response.finish()
 	})
 
 	if !injectLiveReload || reloader == nil {
@@ -70,6 +89,19 @@ func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveRel
 	mux.HandleFunc("/_nida/livereload.js", liveReloadScriptHandler(basePath))
 	mux.Handle("/", fileHandler)
 	return withBasePath(mux, basePath), nil
+}
+
+func matchesPublication(output *os.Root, expected *string) bool {
+	if expected == nil || *expected == "" {
+		return false
+	}
+	file, err := safepath.OpenAt(output, safepath.PublicationOutputMarker)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	marker, err := io.ReadAll(io.LimitReader(file, int64(len(*expected))+1))
+	return err == nil && string(marker) == *expected
 }
 
 type noSymlinkFS struct {
@@ -110,13 +142,96 @@ func (f noSymlinkFS) Open(name string) (http.File, error) {
 	return file, nil
 }
 
-func Start(ctx context.Context, siteRoot, outputDir, host string, port int, livereload bool, basePath string) (*Instance, error) {
+// liveReloadFS adjusts cache validation for preview files and supplies
+// modified HTML before FileServer calculates lengths and byte ranges.
+type liveReloadFS struct {
+	http.FileSystem
+	basePath   string
+	generation string
+	header     http.Header
+}
+
+func (f liveReloadFS) Open(name string) (http.File, error) {
+	file, err := f.FileSystem.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return file, nil
+	}
+	contentType := mime.TypeByExtension(filepath.Ext(info.Name()))
+	if contentType == "" {
+		// Match FileServer's sniffing for files without a known extension.
+		var prefix [512]byte
+		n, _ := io.ReadFull(file, prefix[:])
+		contentType = http.DetectContentType(prefix[:n])
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+	}
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	preview := previewFile{File: file, info: previewFileInfo{FileInfo: info, size: info.Size()}}
+	if mediaType != "text/html" {
+		// Avoid caching assets by a whole-second timestamp across builds.
+		// Keep files seekable and stream directly from disk.
+		f.header.Set("Cache-Control", "no-store")
+		return preview, nil
+	}
+	body, err := io.ReadAll(file)
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	body = injectReloadSnippet(body, f.basePath, f.generation)
+	f.header.Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(body)))
+	f.header.Set("Cache-Control", "no-cache")
+	preview.info.size = int64(len(body))
+	return &liveReloadFile{previewFile: preview, content: bytes.NewReader(body)}, nil
+}
+
+type previewFile struct {
+	http.File
+	info previewFileInfo
+}
+
+func (f previewFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+
+type liveReloadFile struct {
+	previewFile
+	content *bytes.Reader
+}
+
+func (f *liveReloadFile) Read(p []byte) (int, error) { return f.content.Read(p) }
+func (f *liveReloadFile) Seek(offset int64, whence int) (int64, error) {
+	return f.content.Seek(offset, whence)
+}
+
+type previewFileInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (f previewFileInfo) Size() int64 { return f.size }
+
+// HTTP timestamps lose subsecond precision, so multiple publications in
+// the same second cannot safely use them for cache validation.
+func (f previewFileInfo) ModTime() time.Time { return time.Time{} }
+
+func Start(ctx context.Context, siteRoot, outputDir, host string, port int, livereload bool, basePath, publicationMarker string) (*Instance, error) {
 	var reloader *reloadBroker
 	if livereload {
 		reloader = newReloadBroker()
 	}
 
-	handler, err := fileHandlerWithBasePath(siteRoot, outputDir, basePath, livereload, reloader)
+	marker := &atomic.Pointer[string]{}
+	marker.Store(&publicationMarker)
+	handler, err := fileHandlerWithBasePath(siteRoot, outputDir, basePath, livereload, reloader, marker)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +239,9 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprintf("%d", port)))
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s:%d: %w", host, port, err)
+	}
+	if listener.Addr().(*net.TCPAddr).IP.IsLoopback() {
+		handler = requireLoopbackHost(handler)
 	}
 
 	srv := &http.Server{
@@ -135,10 +253,11 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 	}
 
 	instance := &Instance{
-		Address:  "http://" + listener.Addr().String(),
-		server:   srv,
-		listener: listener,
-		reloader: reloader,
+		Address:           "http://" + listener.Addr().String(),
+		server:            srv,
+		listener:          listener,
+		reloader:          reloader,
+		publicationMarker: marker,
 	}
 
 	go func() {
@@ -157,21 +276,36 @@ func Start(ctx context.Context, siteRoot, outputDir, host string, port int, live
 	return instance, nil
 }
 
-func (i *Instance) Reload() {
-	if i == nil || i.reloader == nil {
-		return
-	}
-	i.reloader.Reload()
+func requireLoopbackHost(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		address, err := netip.ParseAddr(strings.Trim(host, "[]"))
+		if !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") &&
+			(err != nil || address.Zone() != "" || !address.Unmap().IsLoopback()) {
+			http.Error(w, "Unexpected host for local preview", http.StatusForbidden)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
 }
 
-// previewResponse delays successful HTML for script insertion and 404s
-// for the custom error page. Every other response streams directly.
+func (i *Instance) Reload(publicationMarker string) {
+	i.publicationMarker.Store(&publicationMarker)
+	if i.reloader != nil {
+		i.reloader.Reload()
+	}
+}
+
+// previewResponse delays 404s while the handler looks for a custom page.
+// Every other response streams directly.
 type previewResponse struct {
 	http.ResponseWriter
-	rewriteHTML bool
-	custom404   bool
-	status      int
-	buffer      *bytes.Buffer
+	custom404 bool
+	status    int
+	buffer    *bytes.Buffer
 }
 
 func (w *previewResponse) WriteHeader(status int) {
@@ -179,9 +313,7 @@ func (w *previewResponse) WriteHeader(status int) {
 		return
 	}
 	w.status = status
-	contentType, _, _ := mime.ParseMediaType(w.Header().Get("Content-Type"))
-	if status == http.StatusNotFound && w.custom404 ||
-		status == http.StatusOK && w.rewriteHTML && contentType == "text/html" {
+	if status == http.StatusNotFound && w.custom404 {
 		w.buffer = &bytes.Buffer{}
 		return
 	}
@@ -198,56 +330,40 @@ func (w *previewResponse) Write(body []byte) (int, error) {
 	return w.ResponseWriter.Write(body)
 }
 
-func (w *previewResponse) finish(basePath string) {
+func (w *previewResponse) finish() {
 	if w.buffer == nil {
 		return
 	}
-	body := w.buffer.Bytes()
-	if w.status == http.StatusOK {
-		body = injectReloadSnippet(body, basePath)
-		w.Header().Del("Content-Length")
-	}
 	w.ResponseWriter.WriteHeader(w.status)
-	_, _ = w.ResponseWriter.Write(body)
+	_, _ = w.buffer.WriteTo(w.ResponseWriter)
 }
 
-func serveNotFound(w http.ResponseWriter, r *http.Request, files noSymlinkFS, injectLiveReload bool, basePath string) bool {
+func serveNotFound(w http.ResponseWriter, r *http.Request, files http.FileSystem) bool {
 	file, err := files.Open("/404.html")
 	if err != nil {
 		return false
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 
-	var body []byte
-	if injectLiveReload && r.Method != http.MethodHead {
-		body, err = io.ReadAll(file)
-		if err != nil {
-			return false
-		}
-		body = injectReloadSnippet(body, basePath)
-	}
-
 	header := w.Header()
-	header.Del("Content-Length")
+	header.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	header.Set("Content-Type", "text/html; charset=utf-8")
 	header.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
-		if injectLiveReload {
-			_, _ = w.Write(body)
-		} else {
-			_, _ = io.Copy(w, file)
-		}
+		_, _ = io.Copy(w, file)
 	}
 	return true
 }
 
-func injectReloadSnippet(body []byte, basePath string) []byte {
-	snippet := []byte(`<script src="` + basePath + `/_nida/livereload.js"></script>`)
+func injectReloadSnippet(body []byte, basePath, generation string) []byte {
+	scriptURL := htmlstd.EscapeString(basePath + "/_nida/livereload.js")
+	snippet := []byte(`<script src="` + scriptURL + `" data-nida-generation="` + htmlstd.EscapeString(generation) + `"></script>`)
 	tokens := html.NewTokenizer(bytes.NewReader(body))
 	offset, templateDepth := 0, 0
 	for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
@@ -273,14 +389,20 @@ func liveReloadScriptHandler(basePath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = io.WriteString(w, strings.ReplaceAll(liveReloadScript, "{{BASE_PATH}}", basePath))
+		_, _ = io.WriteString(w, strings.ReplaceAll(liveReloadScript, "{{EVENT_URL}}", strconv.Quote(basePath+"/_nida/livereload")))
 	}
 }
 
 const liveReloadScript = `
 (() => {
-  const source = new EventSource("{{BASE_PATH}}/_nida/livereload");
-  source.onmessage = () => window.location.reload();
+  const generation = document.currentScript.dataset.nidaGeneration;
+  if (!generation) return;
+  const source = new EventSource({{EVENT_URL}});
+  source.onmessage = ({ data }) => {
+    if (data === generation) return;
+    source.close();
+    window.location.reload();
+  };
 })();
 `
 
@@ -292,6 +414,7 @@ func withBasePath(handler http.Handler, basePath string) http.Handler {
 	}
 	// Request paths arrive decoded, so compare them with the decoded base
 	// path; "/my%20blog" is requested as "/my blog".
+	escapedBasePath := basePath
 	if decoded, err := url.PathUnescape(basePath); err == nil {
 		basePath = decoded
 	}
@@ -302,8 +425,17 @@ func withBasePath(handler http.Handler, basePath string) http.Handler {
 			handler.ServeHTTP(w, r)
 			return
 		}
+		if rest == "" {
+			// Give relative resources the same base as at the published root.
+			target := escapedBasePath + "/"
+			if r.URL.RawQuery != "" || r.URL.ForceQuery {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
 		clone := r.Clone(r.Context())
-		clone.URL.Path = cmp.Or(rest, "/")
+		clone.URL.Path = rest
 		clone.URL.RawPath = ""
 		handler.ServeHTTP(w, clone)
 	})
@@ -311,11 +443,18 @@ func withBasePath(handler http.Handler, basePath string) http.Handler {
 
 type reloadBroker struct {
 	mu          sync.Mutex
-	subscribers map[chan string]struct{}
+	generation  string
+	subscribers map[chan struct{}]struct{}
 }
 
 func newReloadBroker() *reloadBroker {
-	return &reloadBroker{subscribers: map[chan string]struct{}{}}
+	return &reloadBroker{generation: rand.Text(), subscribers: map[chan struct{}]struct{}{}}
+}
+
+func (b *reloadBroker) currentGeneration() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.generation
 }
 
 func (b *reloadBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -329,9 +468,10 @@ func (b *reloadBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	ch := make(chan string, 1)
+	ch := make(chan struct{}, 1)
 	b.mu.Lock()
 	b.subscribers[ch] = struct{}{}
+	generation := b.generation
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
@@ -343,6 +483,9 @@ func (b *reloadBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer ticker.Stop()
 
 	w.WriteHeader(http.StatusOK)
+	// A browser may connect after the build or reconnect after missing a
+	// notification. Send the current generation on every connection.
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", generation)
 	flusher.Flush()
 
 	for {
@@ -352,8 +495,8 @@ func (b *reloadBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-ticker.C:
 			_, _ = io.WriteString(w, ": keepalive\n\n")
 			flusher.Flush()
-		case msg := <-ch:
-			_, _ = io.WriteString(w, "data: "+msg+"\n\n")
+		case <-ch:
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b.currentGeneration())
 			flusher.Flush()
 		}
 	}
@@ -362,9 +505,10 @@ func (b *reloadBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (b *reloadBroker) Reload() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.generation = rand.Text()
 	for ch := range b.subscribers {
 		select {
-		case ch <- "reload":
+		case ch <- struct{}{}:
 		default:
 		}
 	}

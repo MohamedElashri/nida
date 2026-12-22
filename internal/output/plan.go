@@ -48,15 +48,41 @@ func NewPlan(stage *os.Root) *Plan {
 }
 
 func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan, error) {
-	if _, err := publicationDestination(siteRoot, cfg, configPath); err != nil {
+	root, err := filepath.Abs(siteRoot)
+	if err != nil {
 		return nil, err
 	}
+	target, err := publicationDestination(root, cfg, configPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectOverlappingPublications(root, target, overlapChecks{descendants: true}); err != nil {
+		return nil, err
+	}
+	if err := protectRootLayoutOutput(root, target, cfg); err != nil {
+		return nil, err
+	}
+	state := safepath.PublicationStatePath(target)
+	if safepath.IsPublicationState(root, state) {
+		dir, err := os.OpenRoot(root)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = dir.Close() }()
+		out, err := filepath.Rel(root, target)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := planRecovery(dir, out, filepath.Join(safepath.PublicationStatePath(out), "previous")); err != nil {
+			return nil, err
+		}
+	}
 	plan := NewPlan(nil)
-	return plan, plan.addPublicationMarker(cfg)
+	return plan, plan.addPublicationMarker(root, cfg)
 }
 
-func (p *Plan) addPublicationMarker(cfg config.SiteConfig) error {
-	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(previewMarker(cfg)))
+func (p *Plan) addPublicationMarker(siteRoot string, cfg config.SiteConfig) error {
+	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(PreviewMarker(siteRoot, cfg)))
 }
 
 // AddPages claims paths in render order so later producers cannot overwrite them.
@@ -158,34 +184,55 @@ func (p *Plan) SignRelease(ctx context.Context, signer *release.Signer) (string,
 	return id, nil
 }
 
+// CheckPageClaim checks a page route against the current output plan without
+// adding the page or changing ownership of its parent directories.
+func (p *Plan) CheckPageClaim(url string) error {
+	path, err := pagePath(".", url)
+	if err != nil {
+		return err
+	}
+	_, _, _, err = p.checkClaim(path, fmt.Sprintf("page %q", url))
+	return err
+}
+
 func (p *Plan) claim(relativePath, source string) (string, error) {
-	if err := safepath.ValidateRelative("output path", relativePath, false); err != nil {
+	path, key, existingParent, err := p.checkClaim(relativePath, source)
+	if err != nil {
 		return "", err
 	}
-	path := filepath.Clean(filepath.FromSlash(relativePath))
-	key := outputPathKey(path)
-	if owner, ok := p.files[key]; ok {
-		return "", fmt.Errorf("output %q from %s would overwrite %s", path, source, owner.source)
-	}
-	if owner, ok := p.dirs[key]; ok {
-		return "", fmt.Errorf("output %q from %s conflicts with a directory required by %s", path, source, owner.source)
-	}
-	parent := filepath.Dir(path)
-	for dir := parent; dir != "."; dir = filepath.Dir(dir) {
-		dirKey := outputPathKey(dir)
-		if owner, ok := p.files[dirKey]; ok {
-			return "", fmt.Errorf("output %q from %s requires %q to be a directory, but %s writes it as a file", path, source, dir, owner.source)
-		}
-		if owner, ok := p.dirs[dirKey]; ok {
-			if owner.path != dir {
-				return "", fmt.Errorf("output %q from %s requires directory %q, which conflicts with %q required by %s", path, source, dir, owner.path, owner.source)
-			}
-			continue
-		}
-		p.dirs[dirKey] = planEntry{path: dir, source: source}
+	// Claim directories only after validating their entire path.
+	for dir := filepath.Dir(path); dir != existingParent; dir = filepath.Dir(dir) {
+		p.dirs[outputPathKey(dir)] = planEntry{path: dir, source: source}
 	}
 	p.files[key] = planEntry{path: path, source: source}
 	return path, nil
+}
+
+func (p *Plan) checkClaim(relativePath, source string) (path, key, existingParent string, err error) {
+	if err := safepath.ValidateRelative("output path", relativePath, false); err != nil {
+		return "", "", "", err
+	}
+	path = filepath.Clean(filepath.FromSlash(relativePath))
+	key = outputPathKey(path)
+	if owner, ok := p.files[key]; ok {
+		return "", "", "", fmt.Errorf("output %q from %s would overwrite %s", filepath.ToSlash(path), source, owner.source)
+	}
+	if owner, ok := p.dirs[key]; ok {
+		return "", "", "", fmt.Errorf("output %q from %s conflicts with a directory required by %s", filepath.ToSlash(path), source, owner.source)
+	}
+	for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+		dirKey := outputPathKey(dir)
+		if owner, ok := p.files[dirKey]; ok {
+			return "", "", "", fmt.Errorf("output %q from %s requires %q to be a directory, but %s writes it as a file", filepath.ToSlash(path), source, filepath.ToSlash(dir), owner.source)
+		}
+		if owner, ok := p.dirs[dirKey]; ok {
+			if owner.path != dir {
+				return "", "", "", fmt.Errorf("output %q from %s requires directory %q, which conflicts with %q required by %s", filepath.ToSlash(path), source, filepath.ToSlash(dir), filepath.ToSlash(owner.path), owner.source)
+			}
+			return path, key, dir, nil // This directory and its ancestors were already claimed.
+		}
+	}
+	return path, key, ".", nil
 }
 
 // makeDirectory records directories built by this plan so parallel page

@@ -419,7 +419,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 	var instance *server.Instance
 	listen := func(result buildResult) error {
 		cfg := result.cfg
-		started, err := server.Start(ctx, absSiteRoot, outputDir, cfg.Server.Host, cfg.Server.Port, cfg.Server.Livereload, config.BasePath(cfg.BaseURL))
+		started, err := server.Start(ctx, absSiteRoot, outputDir, cfg.Server.Host, cfg.Server.Port, cfg.Server.Livereload, config.BasePath(cfg.BaseURL), output.PreviewMarker(absSiteRoot, cfg))
 		if err != nil {
 			return err
 		}
@@ -460,7 +460,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 				return writeCommandError(stderr, err)
 			}
 		} else {
-			instance.Reload()
+			instance.Reload(output.PreviewMarker(absSiteRoot, current.cfg))
 			reportRebuild(current)
 		}
 	}
@@ -482,7 +482,7 @@ func runServe(stdout, stderr io.Writer, opts commandOptions) int {
 			}
 			writeWarnings(stderr, next.cfg.Warnings)
 			current = next
-			instance.Reload()
+			instance.Reload(output.PreviewMarker(absSiteRoot, current.cfg))
 			reportRebuild(current)
 		case err := <-watcherErrors:
 			_, _ = fmt.Fprintf(stderr, "%s watcher snapshot failed: %v\n", stderrColors.error("error:"), err)

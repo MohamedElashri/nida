@@ -107,6 +107,22 @@ func TestPlanRejectsCaseAliasedFilesAndDirectories(t *testing.T) {
 	}
 }
 
+func TestCheckPageClaimDoesNotReserveFilesOrDirectories(t *testing.T) {
+	plan := NewPlan(nil)
+	if err := plan.CheckPageClaim("/future/"); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Emit("future", "later file", nil); err != nil {
+		t.Fatalf("the probe reserved an output directory: %v", err)
+	}
+	if plan.HasFile("future/index.html") {
+		t.Fatal("the probe reserved an output file")
+	}
+	if err := plan.CheckPageClaim("/future/"); err == nil {
+		t.Fatal("the probe accepted a route inside a file")
+	}
+}
+
 func TestPlanChecksPageConflictsBeforeParallelStaging(t *testing.T) {
 	dir := t.TempDir()
 	stage, err := os.OpenRoot(dir)

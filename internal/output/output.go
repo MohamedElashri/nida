@@ -8,6 +8,7 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
+	"github.com/MohamedElashri/nida/internal/themes"
 )
 
 func outputDirectory(siteRoot string, cfg config.SiteConfig) (string, error) {
@@ -35,7 +36,28 @@ func outputDirectory(siteRoot string, cfg config.SiteConfig) (string, error) {
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
+	if safepath.CleanRelative(cfg.ThemesDir) == "." && cfg.Theme != "" {
+		// The site root itself necessarily contains the destination. Protect
+		// the actual theme chain when themes live directly under that root.
+		chain, err := themes.Chain(absSiteRoot, cfg)
+		if err != nil {
+			return "", err
+		}
+		for _, theme := range chain {
+			for _, destination := range []string{outputDir, safepath.PublicationStatePath(outputDir)} {
+				if pathsOverlap(destination, theme.Dir) {
+					return "", fmt.Errorf("publication path %q overlaps theme %q", destination, theme.Name)
+				}
+			}
+		}
+	}
 	return outputDir, nil
+}
+
+func pathsOverlap(a, b string) bool {
+	a, b = outputPathKey(a), outputPathKey(b)
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
 }
 
 func pagePath(outputDir, route string) (string, error) {
