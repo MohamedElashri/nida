@@ -1,6 +1,6 @@
 # Content for the docs home page.
 eyebrow = "Static site generator"
-title = "Publish Markdown, *without the ceremony*."
+title = "Publish Markdown."
 tagline = "Nida is a small, fast Go static site generator for blogs, personal sites, and documentation. One binary, plain templates, and output you can host anywhere."
 about = "This site is built with Nida. Its theme lives in [`docs/themes/nida-docs`](https://github.com/MohamedElashri/nida/tree/main/docs/themes/nida-docs), and everything on it, from search to the sidebar, uses features these docs describe."
 sample_title = "content/posts/hello.md"
