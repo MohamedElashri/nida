@@ -35,10 +35,11 @@ func ValidateRelative(field, value string, allowDot bool) error {
 }
 
 // Escapes reports whether a relative path leads outside its root: it is
-// "..", starts with "../", or is absolute.
+// "..", starts with "../", starts at the root, or has a volume prefix.
 func Escapes(rel string) bool {
 	rel = filepath.Clean(filepath.FromSlash(rel))
-	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
+	sep := string(filepath.Separator)
+	return rel == ".." || strings.HasPrefix(rel, ".."+sep) || strings.HasPrefix(rel, sep) || filepath.VolumeName(rel) != ""
 }
 
 func Join(root, relative string) (string, error) {

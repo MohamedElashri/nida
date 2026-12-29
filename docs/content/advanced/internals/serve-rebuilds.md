@@ -9,7 +9,7 @@ template = "page"
 
 ## Server
 
-The preview server serves files from the published tree. With live reload enabled, it inserts the script before HTTP sets response lengths or serves byte ranges. GET, HEAD, and ranged requests all use the same rendered HTML. Its ETag validates the exact response bytes, including after several builds in one second. Non-HTML files stream directly from disk with `Cache-Control: no-store` so an edit within the same second can be seen after a reload.
+The preview server serves files from the published tree. With live reload enabled, it inserts the script before HTTP sets response lengths or serves byte ranges. GET, HEAD, and ranged requests all use the same rendered HTML. Its ETag validates the exact response bytes, including after several builds in one second. Non-HTML files stream from disk with `Cache-Control: no-store` so an edit within the same second can be seen after a reload. On Windows, previews stream temporary copies because open files would prevent Nida from replacing the output directory.
 
 `internal/server.Start` serves the configured output directory over HTTP. It:
 

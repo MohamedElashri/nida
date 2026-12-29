@@ -7,6 +7,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func retryLockFile(err error) bool {
+	// An open can race with the Windows filesystem retiring the lock name.
+	return errors.Is(err, windows.ERROR_DELETE_PENDING) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
 func tryFileLock(file *os.File, shared bool) (bool, error) {
 	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
 	if !shared {

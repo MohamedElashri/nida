@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,6 +87,9 @@ func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveRel
 				generation = reloader.currentGeneration()
 			}
 			files = liveReloadFS{FileSystem: files, basePath: basePath, generation: generation, header: w.Header()}
+		}
+		if runtime.GOOS == "windows" {
+			files = detachedSnapshotFS{files}
 		}
 		response := &previewResponse{
 			ResponseWriter: w,
@@ -198,15 +202,14 @@ func (f liveReloadFS) Open(name string) (http.File, error) {
 		return preview, nil
 	}
 	body, err := io.ReadAll(file)
-	if err != nil {
-		_ = file.Close()
+	if err := errors.Join(err, file.Close()); err != nil {
 		return nil, err
 	}
 	body = injectReloadSnippet(body, f.basePath, f.generation)
 	f.header.Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(body)))
 	f.header.Set("Cache-Control", "no-cache")
 	preview.info.size = int64(len(body))
-	return &liveReloadFile{previewFile: preview, content: bytes.NewReader(body)}, nil
+	return &previewMemoryFile{Reader: bytes.NewReader(body), info: preview.info}, nil
 }
 
 type previewFile struct {
@@ -216,15 +219,14 @@ type previewFile struct {
 
 func (f previewFile) Stat() (fs.FileInfo, error) { return f.info, nil }
 
-type liveReloadFile struct {
-	previewFile
-	content *bytes.Reader
+type previewMemoryFile struct {
+	*bytes.Reader
+	info fs.FileInfo
 }
 
-func (f *liveReloadFile) Read(p []byte) (int, error) { return f.content.Read(p) }
-func (f *liveReloadFile) Seek(offset int64, whence int) (int64, error) {
-	return f.content.Seek(offset, whence)
-}
+func (f *previewMemoryFile) Stat() (fs.FileInfo, error)         { return f.info, nil }
+func (f *previewMemoryFile) Readdir(int) ([]fs.FileInfo, error) { return nil, fs.ErrPermission }
+func (f *previewMemoryFile) Close() error                       { return nil }
 
 type previewFileInfo struct {
 	fs.FileInfo

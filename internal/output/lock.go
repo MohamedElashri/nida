@@ -64,6 +64,16 @@ func tryPublicationLock(root *os.Root, path string, create, shared bool) (*publi
 }
 
 func tryLockAt(dir *os.Root, name string, create, shared bool) (*os.File, error) {
+	for attempt := 0; ; attempt++ {
+		file, err := tryCurrentLockAt(dir, name, create, shared)
+		if !retryLockFile(err) || attempt == 20 {
+			return file, err
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func tryCurrentLockAt(dir *os.Root, name string, create, shared bool) (*os.File, error) {
 	for {
 		if create {
 			file, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)

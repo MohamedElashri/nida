@@ -3,6 +3,7 @@ package safepath
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -13,6 +14,17 @@ func TestEscapes(t *testing.T) {
 	} {
 		if got := Escapes(rel); got != want {
 			t.Errorf("Escapes(%q) = %t, want %t", rel, got, want)
+		}
+	}
+}
+
+func TestWindowsVolumePathsEscape(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path syntax")
+	}
+	for _, path := range []string{`\rooted`, `C:\abs`, `C:relative`, `\\host\share\abs`} {
+		if !Escapes(path) {
+			t.Errorf("Escapes(%q) = false, want true", path)
 		}
 	}
 }

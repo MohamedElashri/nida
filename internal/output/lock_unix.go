@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func retryLockFile(error) bool { return false }
+
 func tryFileLock(file *os.File, shared bool) (bool, error) {
 	mode := unix.LOCK_EX
 	if shared {

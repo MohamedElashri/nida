@@ -6,6 +6,7 @@ All notable changes to Nida are documented here.
 
 ### Fixed
 * Remove publication locks and staging journals after successful builds, including outside Git checkouts. Preserve interrupted publications for recovery and keep responsive image variants in the per-user cache directory. Stop running builds and previews on a site before switching Nida versions.
+* Keep Windows previews serving complete output while a build replaces the published directory.
 
 ## [0.8.12] - 2026-12-22
 
