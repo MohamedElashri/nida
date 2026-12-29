@@ -59,7 +59,9 @@ nida build ./my-site
 nida build --site ./my-site
 ```
 
-Nida stages output next to the destination and replaces it after the build succeeds. It keeps publication state in a sibling named `.nida-build-<output-name>` so the next build can recover if a process stops during replacement. Keep site inputs, nested sites, and the selected config outside these directories.
+Nida stages output next to the destination and replaces it after generation succeeds. A completed publication removes its staging journal and releases and removes its lock files. If a build is interrupted, Nida can use the `.nida-build-<output-name>` journal to recover on the next build for that output. Keep site inputs, nested sites, and the selected config outside the staging and lock paths.
+
+When upgrading, stop builds and previews on the site before switching versions. A successful build also cleans up the previous version's journal and locks for that output.
 
 Sites with root-level source directories can build into a new or empty destination or replace output that Nida already marked as a publication.
 

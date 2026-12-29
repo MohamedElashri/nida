@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -50,6 +51,40 @@ var imageCacheStamp = sync.OnceValue(func() []byte {
 	return []byte(fmt.Sprintf("nida image variants v1\n%s %s %s %s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH, version))
 })
 
+// OpenImageVariantCache opens the per-output cache outside the build journal.
+func OpenImageVariantCache(siteRoot, output string) (*os.Root, error) {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	site, err := filepath.EvalSymlinks(siteRoot)
+	if err != nil {
+		return nil, err
+	}
+	site, err = filepath.Abs(site)
+	if err != nil {
+		return nil, err
+	}
+	target, err := safepath.Join(site, output)
+	if err != nil {
+		return nil, err
+	}
+	key := sha256.Sum256([]byte(target))
+	path := filepath.Join("nida", "image-variants", fmt.Sprintf("%x", key))
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(cacheDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(path, 0o700); err != nil {
+		return nil, err
+	}
+	return safepath.OpenDirectoryAt(root, path)
+}
+
 func imageVariantKey(data []byte, widths []int, encoder ImageEncoder) variantKey {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%d/%v%s\x00", encoder.quality, widths, encoder.CacheSuffix(""))
@@ -61,17 +96,17 @@ func imageVariantKey(data []byte, widths []int, encoder ImageEncoder) variantKey
 
 // StartBuild tracks the images used by this publication and loads the cache
 // on first use. Unreadable or invalid cache data is a miss.
-func (c *ImageVariantCache) StartBuild(journal *os.Root) {
+func (c *ImageVariantCache) StartBuild(cache *os.Root) {
 	if c.used == nil {
 		c.used = make(map[variantKey]bool)
 	} else {
 		clear(c.used)
 	}
-	if c.loaded {
+	if cache == nil || c.loaded {
 		return
 	}
 	c.loaded = true
-	file, err := safepath.OpenAt(journal, imageCacheFile)
+	file, err := safepath.OpenAt(cache, imageCacheFile)
 	if err != nil {
 		return
 	}
@@ -149,7 +184,7 @@ func decodeImageCache(data []byte) (map[variantKey][]imageVariant, int, bool) {
 
 // Save writes a checksummed snapshot atomically. A cache write failure cannot
 // invalidate the publication, so callers may ignore the error.
-func (c *ImageVariantCache) Save(journal *os.Root) error {
+func (c *ImageVariantCache) Save(cache *os.Root) error {
 	if c.used != nil {
 		for key, variants := range c.entries {
 			if c.used[key] {
@@ -162,18 +197,18 @@ func (c *ImageVariantCache) Save(journal *os.Root) error {
 			c.dirty = true
 		}
 	}
-	if !c.dirty {
+	if cache == nil || !c.dirty {
 		return nil
 	}
 	const temporary = imageCacheFile + ".next"
-	if err := journal.Remove(temporary); err != nil && !os.IsNotExist(err) {
+	if err := cache.Remove(temporary); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	file, err := journal.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := cache.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	defer journal.Remove(temporary)
+	defer cache.Remove(temporary)
 
 	err = c.write(file)
 	closeErr := file.Close()
@@ -183,7 +218,7 @@ func (c *ImageVariantCache) Save(journal *os.Root) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := journal.Rename(temporary, imageCacheFile); err != nil {
+	if err := cache.Rename(temporary, imageCacheFile); err != nil {
 		return err
 	}
 	c.dirty = false

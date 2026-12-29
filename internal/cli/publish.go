@@ -18,7 +18,6 @@ import (
 	"github.com/MohamedElashri/nida/internal/release"
 	"github.com/MohamedElashri/nida/internal/render"
 	"github.com/MohamedElashri/nida/internal/route"
-	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func emitSite(siteRoot string, result buildResult, plan *output.Plan, stage string, opts pipeline.EmitOptions) error {
@@ -170,16 +169,13 @@ func publishSite(command commandOptions, cfg config.SiteConfig, configPath strin
 	}
 	var result buildResult
 	err := output.PublishWithNotification(siteRoot, cfg, configPath, func(plan *output.Plan, stage string) error {
-		var journal *os.Root
+		var cache *os.Root
 		if cfg.Pipeline.Images.Enabled {
-			state, err := safepath.Join(siteRoot, filepath.Dir(stage))
-			if err == nil {
-				journal, err = safepath.OpenDirectory(siteRoot, state)
+			cache, _ = pipeline.OpenImageVariantCache(siteRoot, cfg.OutputDir)
+			if cache != nil {
+				defer cache.Close()
 			}
-			if err == nil {
-				defer journal.Close()
-				opts.ImageCache.StartBuild(journal)
-			}
+			opts.ImageCache.StartBuild(cache)
 		}
 		emit := func(name, source string, body io.Reader) error {
 			if opts.Context != nil {
@@ -210,8 +206,8 @@ func publishSite(command commandOptions, cfg config.SiteConfig, configPath strin
 				return err
 			}
 		}
-		if journal != nil {
-			_ = opts.ImageCache.Save(journal)
+		if cfg.Pipeline.Images.Enabled {
+			_ = opts.ImageCache.Save(cache)
 		}
 		if opts.Context != nil {
 			return opts.Context.Err()

@@ -43,7 +43,7 @@ Changes inside the site are reported as site-relative paths. Nida separately tra
 
 ## Rebuilds
 
-Builds and preview reuse unchanged responsive image variants across sessions. Cached bytes live in the publication journal beside the output directory so the watcher skips them. Interrupting preview cancels image work before publishing and closes open live reload connections.
+Builds and preview reuse unchanged responsive image variants across sessions. Cached bytes live in the operating system's per-user cache directory. Interrupting preview cancels image work before publishing and closes open live reload connections.
 
 A preview rebuild uses the same render and publish pipeline as `nida build`. It reuses Markdown results within the preview session when the source, route lookup, Markdown settings, translations, and referenced images still match. Pages with shortcode syntax render again so their templates can use current site data and emit assets.
 

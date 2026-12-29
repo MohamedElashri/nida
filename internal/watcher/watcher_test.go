@@ -138,6 +138,8 @@ func TestShouldSkipPathSkipsVCSDirectoriesRecursively(t *testing.T) {
 		{name: "output root", path: output, want: true},
 		{name: "output child", path: filepath.Join(output, "index.html"), want: true},
 		{name: "publication state", path: filepath.Join(root, ".nida-build-public", "next", "index.html"), want: true},
+		{name: "publication target lock", path: filepath.Join(root, ".nida-target-public"), want: true},
+		{name: "publication preview lock", path: filepath.Join(root, ".nida-preview-public"), want: true},
 		{name: "ordinary source with similar name", path: filepath.Join(root, "content", ".nida-build-not-output", "post.md"), want: false},
 		{name: "git root", path: filepath.Join(root, ".git"), want: true},
 		{name: "git nested", path: filepath.Join(root, ".git", "objects", "ab"), want: true},

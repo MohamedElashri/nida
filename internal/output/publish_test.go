@@ -1,11 +1,17 @@
 package output
 
 import (
+	"bufio"
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
@@ -53,6 +59,7 @@ func TestPublishRecoversInterruptedReplacement(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(target, safepath.PublicationOutputMarker), []byte(safepath.PublicationMarker), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	makeRecoveryJournal(t, target)
 	if err := os.Rename(target, filepath.Join(state, "previous")); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +87,7 @@ func TestPublishRecoversInterruptedReplacement(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(target, "index.html")); err != nil || string(data) != "replacement" {
 		t.Fatalf("replacement output missing: %q, %v", data, err)
 	}
+	assertPublicationStateRemoved(t, root, target)
 }
 
 func TestPublicationRecoversWithAnExistingFinalDirectory(t *testing.T) {
@@ -99,6 +107,7 @@ func TestPublicationRecoversWithAnExistingFinalDirectory(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			makeRecoveryJournal(t, target)
 			if err := os.Rename(target, previous); err != nil {
 				t.Fatal(err)
 			}
@@ -196,6 +205,7 @@ func TestPublicationProtectsUnownedRootLayoutRecoveryTree(t *testing.T) {
 	if err := Publish(root, cfg, "", func(*Plan, string) error { return nil }); err != nil {
 		t.Fatalf("cannot publish into an empty directory: %v", err)
 	}
+	makeRecoveryJournal(t, target)
 	previous := filepath.Join(safepath.PublicationStatePath(target), "previous")
 	if err := os.Mkdir(previous, 0o755); err != nil {
 		t.Fatal(err)
@@ -266,6 +276,126 @@ func TestPublishSerializesWriters(t *testing.T) {
 	if err := Publish(root, cfg, "", func(*Plan, string) error { return nil }); err != nil {
 		t.Fatalf("publishing to a disjoint output after the first build: %v", err)
 	}
+	assertPublicationStateRemoved(t, root, filepath.Join(root, cfg.OutputDir))
+}
+
+func TestTargetPublicationWaitsForOverlapProbe(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	name := safepath.PublicationTargetLock("public")
+	probe, err := tryPublicationLock(root, name, true, true)
+	if err != nil || probe == nil {
+		t.Fatalf("acquire overlap probe: %v", err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		lock, err := lockPublication(root, name, "public", true)
+		if err == nil {
+			err = lock.close(true)
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		_ = probe.close(false)
+		t.Fatalf("publication returned while a probe held the lock: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	if err := probe.close(false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("publication did not acquire the target lock after the probe left")
+	}
+	if _, err := root.Lstat(name); !os.IsNotExist(err) {
+		t.Fatalf("publication left the target lock behind: %v", err)
+	}
+}
+
+func TestPublishRecoversAfterProcessExit(t *testing.T) {
+	const childRoot = "NIDA_TEST_INTERRUPTED_SITE"
+	cfg := config.DefaultSiteConfig()
+	if root := os.Getenv(childRoot); root != "" {
+		err := Publish(root, cfg, "", func(plan *Plan, _ string) error {
+			if err := plan.Emit("index.html", "page", strings.NewReader("interrupted")); err != nil {
+				return err
+			}
+			fmt.Println("publication staged")
+			_, err := io.Copy(io.Discard, os.Stdin)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	root := t.TempDir()
+	target := filepath.Join(root, cfg.OutputDir)
+	publish := func(body string) error {
+		return Publish(root, cfg, "", func(plan *Plan, _ string) error {
+			return plan.Emit("index.html", "page", strings.NewReader(body))
+		})
+	}
+	if err := publish("original"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPublishRecoversAfterProcessExit$")
+	cmd.Env = append(os.Environ(), childRoot+"="+root)
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	line, err := bufio.NewReader(output).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "publication staged" {
+		t.Fatalf("child did not stage a publication: %q, %v", line, err)
+	}
+	if err := publish("must wait"); !errors.Is(err, ErrPublicationBusy) {
+		t.Fatalf("concurrent process did not hold the site lock: %v", err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("interrupted build exited successfully")
+	}
+	staged := filepath.Join(safepath.PublicationStatePath(target), "next", "index.html")
+	if data, err := os.ReadFile(staged); err != nil || string(data) != "interrupted" {
+		t.Fatalf("missing interrupted stage: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(target, "index.html")); err != nil || string(data) != "original" {
+		t.Fatalf("interrupted build changed the publication: %q, %v", data, err)
+	}
+	if err := publish("replacement"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(target, "index.html")); err != nil || string(data) != "replacement" {
+		t.Fatalf("replacement output missing: %q, %v", data, err)
+	}
+	assertPublicationStateRemoved(t, root, target)
 }
 
 func TestPublishSerializesSitesSharingATarget(t *testing.T) {
@@ -300,6 +430,8 @@ func TestPublishSerializesSitesSharingATarget(t *testing.T) {
 	if !CanServePublished(child, target, inner) || CanServePublished(root, target, outer) {
 		t.Fatal("preview accepted output from a different site root")
 	}
+	assertPublicationStateRemoved(t, root, target)
+	assertPublicationStateRemoved(t, child, target)
 }
 
 func TestPublicationProtectsNestedSiteSources(t *testing.T) {
@@ -340,6 +472,7 @@ func TestPublicationProtectsNestedSiteSources(t *testing.T) {
 	if data, err := os.ReadFile(configPath); err != nil || string(data) != string(configBody) {
 		t.Fatalf("nested source changed: %q, %v", data, err)
 	}
+	makeRecoveryJournal(t, target)
 	previous := filepath.Join(safepath.PublicationStatePath(target), "previous")
 	if err := os.Rename(target, previous); err != nil {
 		t.Fatal(err)
@@ -350,7 +483,9 @@ func TestPublicationProtectsNestedSiteSources(t *testing.T) {
 }
 
 func TestPublishRefusesActiveOverlapsAcrossSiteRoots(t *testing.T) {
-	for _, ancestorLock := range []bool{false, true} {
+	for _, test := range []struct{ ancestor, legacy bool }{
+		{}, {ancestor: true}, {legacy: true}, {ancestor: true, legacy: true},
+	} {
 		root := t.TempDir()
 		child := filepath.Join(root, "nested")
 		outer, inner := config.DefaultSiteConfig(), config.DefaultSiteConfig()
@@ -358,15 +493,18 @@ func TestPublishRefusesActiveOverlapsAcrossSiteRoots(t *testing.T) {
 		inner.OutputDir = filepath.Join("public", "preview")
 		active := filepath.Join(child, inner.OutputDir)
 		publishRoot, cfg := root, outer
-		if ancestorLock {
+		if test.ancestor {
 			active = filepath.Join(root, outer.OutputDir)
 			publishRoot, cfg = child, inner
 		}
-		state := safepath.PublicationStatePath(active)
-		if err := os.MkdirAll(state, 0o755); err != nil {
+		path := safepath.PublicationTargetLock(active)
+		if test.legacy {
+			path = filepath.Join(safepath.PublicationStatePath(active), "lock")
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		lock := flock.New(filepath.Join(state, "lock"))
+		lock := flock.New(path)
 		t.Cleanup(func() { _ = lock.Close() })
 		if err := lock.Lock(); err != nil {
 			t.Fatal(err)
@@ -426,6 +564,7 @@ func TestPublishRefusesOverlappingPublications(t *testing.T) {
 			}
 			existing := filepath.Join(root, test.existing)
 			if test.interrupted {
+				makeRecoveryJournal(t, existing)
 				previous := filepath.Join(safepath.PublicationStatePath(existing), "previous")
 				if err := os.Rename(existing, previous); err != nil {
 					t.Fatal(err)
@@ -446,6 +585,31 @@ func TestPublishRefusesOverlappingPublications(t *testing.T) {
 				t.Fatalf("existing publication changed: %q, %v", data, err)
 			}
 		})
+	}
+}
+
+func makeRecoveryJournal(t *testing.T, target string) {
+	t.Helper()
+	state := safepath.PublicationStatePath(target)
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "owner"), []byte(safepath.PublicationMarker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertPublicationStateRemoved(t *testing.T, root, target string) {
+	t.Helper()
+	for _, path := range []string{
+		filepath.Join(root, safepath.PublicationLockPath),
+		safepath.PublicationStatePath(target),
+		safepath.PublicationTargetLock(target),
+		safepath.PublicationPreviewLock(target),
+	} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("publication left %q: %v", path, err)
+		}
 	}
 }
 
@@ -557,5 +721,37 @@ func TestPreviewCanReuseOutputOnlyWithMatchingVisibility(t *testing.T) {
 	cfg.Drafts = false
 	if CanServePublished(root, output, cfg) {
 		t.Fatal("preview exposed a build that included drafts")
+	}
+}
+
+func TestPublicationMarkerDoesNotClaimCopiedSource(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.DefaultSiteConfig()
+	cfg.ContentDir = "."
+	if err := Publish(root, cfg, "", func(*Plan, string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, cfg.OutputDir)
+	assertPublicationStateRemoved(t, root, target)
+	marker, err := os.ReadFile(filepath.Join(target, safepath.PublicationOutputMarker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OutputDir = "source"
+	source := filepath.Join(root, cfg.OutputDir)
+	if err := os.Mkdir(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, safepath.PublicationOutputMarker), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckPlan(root, cfg, ""); err == nil || !strings.Contains(err.Error(), "unowned nonempty output") {
+		t.Fatalf("check accepted copied ownership marker: %v", err)
+	}
+	if err := Publish(root, cfg, "", func(*Plan, string) error {
+		t.Fatal("generation started with source as output")
+		return nil
+	}); err == nil || !strings.Contains(err.Error(), "unowned nonempty output") {
+		t.Fatalf("build accepted copied ownership marker: %v", err)
 	}
 }

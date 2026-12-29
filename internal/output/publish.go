@@ -1,6 +1,7 @@
 package output
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/MohamedElashri/nida/internal/config"
 	"github.com/MohamedElashri/nida/internal/safepath"
-	"github.com/gofrs/flock"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -28,7 +28,7 @@ func Publish(siteRoot string, cfg config.SiteConfig, configPath string, generate
 
 // PublishWithNotification reports the new marker after promotion and before
 // preview readers can open the new tree. notify must not wait on a reader.
-func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath string, generate func(*Plan, string) error, notify func(string)) error {
+func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath string, generate func(*Plan, string) error, notify func(string)) (publishErr error) {
 	absRoot, err := filepath.Abs(siteRoot)
 	if err != nil {
 		return err
@@ -50,56 +50,76 @@ func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath 
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	siteLock, err := lockPublication(root, safepath.PublicationLockPath, absRoot)
+	siteLock, err := lockPublication(root, safepath.PublicationLockPath, absRoot, false)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = siteLock.Close() }()
+	defer func() { publishErr = errors.Join(publishErr, siteLock.close(true)) }()
 
-	state := safepath.PublicationStatePath(out)
-	if err := root.MkdirAll(state, 0o700); err != nil {
+	if err := root.MkdirAll(filepath.Dir(out), 0o700); err != nil {
 		return err
 	}
-	// Older publishers acquire this same lock before touching the journal.
-	targetLock, err := lockPublication(root, filepath.Join(state, "lock"), target)
+	targetLock, err := lockPublication(root, safepath.PublicationTargetLock(out), target, true)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = targetLock.Close() }()
+	defer func() { publishErr = errors.Join(publishErr, targetLock.close(true)) }()
+	state := safepath.PublicationStatePath(out)
+	_, stateErr := root.Lstat(state)
+	if stateErr != nil && !os.IsNotExist(stateErr) {
+		return stateErr
+	}
+	hadJournal := stateErr == nil
+	// An older build may still hold the lock in an existing journal.
+	legacyLock, err := tryPublicationLock(root, filepath.Join(state, "lock"), false, false)
+	if err == nil {
+		if legacyLock == nil {
+			return fmt.Errorf("%w %q", ErrPublicationBusy, target)
+		}
+		defer func() { _ = legacyLock.close(false) }()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	if err := rejectOverlappingPublications(absRoot, target, overlapChecks{activeLocks: true, descendants: true}); err != nil {
 		return err
 	}
 	if err := protectRootLayoutOutput(absRoot, target, cfg); err != nil {
 		return err
 	}
+	if err := root.MkdirAll(state, 0o700); err != nil {
+		return err
+	}
 	if err := claimPublicationState(root, state); err != nil {
 		return err
 	}
-	journal, err := safepath.OpenDirectoryAt(root, state)
-	if err != nil {
-		return err
-	}
-	snapshot, lockErr := openSnapshotLock(journal)
-	if err := errors.Join(lockErr, journal.Close()); err != nil {
-		return err
-	}
-	defer func() { _ = snapshot.Close() }()
 
 	previous := filepath.Join(state, "previous")
 	next := filepath.Join(state, "next")
-	if err := snapshot.Lock(); err != nil {
+	snapshotPath := safepath.PublicationPreviewLock(out)
+	snapshot, err := waitPublicationLock(context.Background(), root, snapshotPath, false)
+	if err != nil {
 		return fmt.Errorf("lock output snapshot %q for recovery: %w", target, err)
 	}
-	if err := errors.Join(recoverPublication(root, out, previous), snapshot.Unlock()); err != nil {
+	if err := errors.Join(recoverPublication(root, out, previous), snapshot.close(true)); err != nil {
 		return err
 	}
 	if err := root.RemoveAll(next); err != nil {
 		return fmt.Errorf("discard incomplete output: %w", err)
 	}
+	promoted := false
+	defer func() {
+		if err := root.RemoveAll(next); err != nil {
+			publishErr = errors.Join(publishErr, err)
+			return
+		}
+		// A recovered legacy tree still relies on its journal to prove ownership.
+		if _, err := root.Lstat(previous); os.IsNotExist(err) && (promoted || !hadJournal) {
+			publishErr = errors.Join(publishErr, cleanPublicationState(root, state))
+		}
+	}()
 	if err := root.Mkdir(next, 0o755); err != nil {
 		return err
 	}
-	defer root.RemoveAll(next)
 	stage, err := root.OpenRoot(next)
 	if err != nil {
 		return err
@@ -117,12 +137,14 @@ func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath 
 	if err := protectRootLayoutOutput(absRoot, target, cfg); err != nil {
 		return err
 	}
-	if err := inspectPublicationTree(absRoot, target, target, nil); err != nil {
+	if err := rejectOverlappingPublications(absRoot, target, overlapChecks{activeLocks: true, descendants: true}); err != nil {
 		return err
 	}
-	if err := snapshot.Lock(); err != nil {
+	snapshot, err = waitPublicationLock(context.Background(), root, snapshotPath, false)
+	if err != nil {
 		return fmt.Errorf("lock output snapshot %q for promotion: %w", target, err)
 	}
+	defer func() { publishErr = errors.Join(publishErr, snapshot.close(true)) }()
 	hadPrevious, err := directoryExists(root, out)
 	if err != nil {
 		return err
@@ -135,6 +157,7 @@ func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath 
 	if err := root.Rename(next, out); err != nil {
 		return errors.Join(fmt.Errorf("publish output: %w", err), recoverPublication(root, out, previous))
 	}
+	promoted = true
 	if notify != nil {
 		notify(marker)
 	}
@@ -142,6 +165,34 @@ func PublishWithNotification(siteRoot string, cfg config.SiteConfig, configPath 
 	// cleaned up by the next build when no readers have it open.
 	_ = root.RemoveAll(previous)
 	return nil
+}
+
+func cleanPublicationState(root *os.Root, state string) error {
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(state))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		switch entry.Name() {
+		case "owner", "owner.pending", "lock", "preview.lock", "image-variants", "image-variants.next":
+			if entry.Type().IsRegular() {
+				continue
+			}
+		}
+		return fmt.Errorf("preserved unexpected publication state %q", filepath.Join(state, entry.Name()))
+	}
+	for _, entry := range entries {
+		if entry.Name() == "owner" {
+			continue
+		}
+		if err := root.Remove(filepath.Join(state, entry.Name())); err != nil {
+			return err
+		}
+	}
+	if err := root.Remove(filepath.Join(state, "owner")); err != nil {
+		return err
+	}
+	return root.Remove(state)
 }
 
 // CanServePublished checks that existing output belongs to this site and
@@ -202,7 +253,9 @@ func claimPublicationState(root *os.Root, state string) error {
 
 func reservedPublicationPath(path string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.HasPrefix(strings.ToLower(part), safepath.PublicationStatePrefix) || strings.EqualFold(part, safepath.PublicationLockPath) {
+		part = strings.ToLower(part)
+		if strings.HasPrefix(part, safepath.PublicationStatePrefix) || strings.HasPrefix(part, safepath.PublicationTargetPrefix) ||
+			strings.HasPrefix(part, safepath.PublicationPreviewPrefix) || part == safepath.PublicationLockPath {
 			return true
 		}
 	}
@@ -223,7 +276,7 @@ func protectRootLayoutOutput(root, target string, cfg config.SiteConfig) error {
 	state := safepath.PublicationStatePath(target)
 	owned := safepath.IsPublicationState(root, state)
 	for _, tree := range []string{target, filepath.Join(state, "previous")} {
-		if owned && safepath.HasPublicationTreeMarker(root, tree) {
+		if (tree == target && safepath.IsPublishedOutput(root, tree)) || (tree != target && owned && safepath.HasPublicationTreeMarker(root, tree)) {
 			continue
 		}
 		empty, err := emptyOutput(root, tree)
@@ -277,18 +330,22 @@ func rejectOverlappingPublications(root, target string, checks overlapChecks) er
 	}
 	target = filepath.Join(root, rel)
 	check := func(scope, other string) error {
-		if safepath.IsPublishedOutput(scope, other) {
-			return fmt.Errorf("output directory %q overlaps publication %q", target, other)
-		}
 		state := safepath.PublicationStatePath(other)
 		if checks.activeLocks {
-			active, err := activePublicationLock(scope, state)
-			if err != nil {
-				return err
+			for _, lock := range []string{safepath.PublicationTargetLock(other), filepath.Join(state, "lock")} {
+				active, err := activePublicationLock(scope, lock)
+				if err != nil {
+					return err
+				}
+				if active {
+					return fmt.Errorf("output directory %q overlaps active publication %q: %w", target, other, ErrPublicationBusy)
+				}
 			}
-			if active {
-				return fmt.Errorf("output directory %q overlaps active publication %q: %w", target, other, ErrPublicationBusy)
-			}
+		}
+		// A publisher can remove its lock and journal as it finishes. Read
+		// the marker after probing the locks so completed output is still seen.
+		if safepath.IsPublishedOutput(scope, other) {
+			return fmt.Errorf("output directory %q overlaps publication %q", target, other)
 		}
 		if !safepath.IsPublicationState(scope, state) {
 			return nil
@@ -307,12 +364,16 @@ func rejectOverlappingPublications(root, target string, checks overlapChecks) er
 		}
 		return nil
 	}
+	var ancestors []string
 	for ancestor := filepath.Dir(target); ancestor != filepath.Dir(ancestor); ancestor = filepath.Dir(ancestor) {
 		parent := filepath.Dir(ancestor)
 		if strings.HasPrefix(filepath.Base(ancestor), safepath.PublicationStatePrefix) && safepath.IsPublicationState(parent, ancestor) {
 			return fmt.Errorf("site root %q is inside publication state %q", root, ancestor)
 		}
-		if err := check(parent, ancestor); err != nil {
+		ancestors = append(ancestors, ancestor)
+	}
+	for _, ancestor := range ancestors {
+		if err := check(filepath.Dir(ancestor), ancestor); err != nil {
 			return err
 		}
 	}
@@ -333,8 +394,7 @@ func rejectOverlappingPublications(root, target string, checks overlapChecks) er
 	return nil
 }
 
-// When promoting a generated tree, the cross-site lock checks already ran.
-// A second scan checks only for site sources created during generation.
+// Inspect locks, generated trees, recovery journals, and nested site sources.
 func inspectPublicationTree(root, target, tree string, checkPublication func(string) error) error {
 	return filepath.WalkDir(tree, func(path string, d fs.DirEntry, err error) error {
 		if path == tree && os.IsNotExist(err) {
@@ -344,6 +404,9 @@ func inspectPublicationTree(root, target, tree string, checkPublication func(str
 			return err
 		}
 		if !d.IsDir() {
+			if name, ok := strings.CutPrefix(d.Name(), safepath.PublicationTargetPrefix); ok && d.Type().IsRegular() && filepath.IsLocal(name) && name != "." {
+				return checkPublication(filepath.Join(filepath.Dir(path), name))
+			}
 			if d.Name() == config.DefaultConfigName && d.Type().IsRegular() && nestedSiteSource(root, path) {
 				return fmt.Errorf("output directory %q contains nested site source %q", target, filepath.Dir(path))
 			}
@@ -352,14 +415,15 @@ func inspectPublicationTree(root, target, tree string, checkPublication func(str
 		if path == tree {
 			return nil
 		}
+		if safepath.IsPublishedOutput(root, path) {
+			return fmt.Errorf("output directory %q overlaps publication %q", target, path)
+		}
 		name, journal := strings.CutPrefix(d.Name(), safepath.PublicationStatePrefix)
 		if !journal || !filepath.IsLocal(name) || name == "." {
 			return nil
 		}
-		if checkPublication != nil {
-			if err := checkPublication(filepath.Join(filepath.Dir(path), name)); err != nil {
-				return err
-			}
+		if err := checkPublication(filepath.Join(filepath.Dir(path), name)); err != nil {
+			return err
 		}
 		if safepath.IsPublicationState(root, path) {
 			return fs.SkipDir
@@ -411,15 +475,15 @@ func nestedSiteSource(root, configPath string) bool {
 	return err == nil && info.IsDir()
 }
 
-func activePublicationLock(root, state string) (bool, error) {
-	info, err := os.Lstat(state)
+func activePublicationLock(root, path string) (bool, error) {
+	pathDir := filepath.Dir(path)
+	info, err := os.Lstat(pathDir)
 	if os.IsNotExist(err) || os.IsPermission(err) || (err == nil && !info.IsDir()) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	path := filepath.Join(state, "lock")
 	info, err = os.Lstat(path)
 	if os.IsNotExist(err) || os.IsPermission(err) || (err == nil && !info.Mode().IsRegular()) {
 		return false, nil
@@ -427,16 +491,23 @@ func activePublicationLock(root, state string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := safepath.EnsureNoSymlinkPath(root, path); err != nil {
+	handle, err := os.OpenRoot(root)
+	if err != nil {
 		return false, err
 	}
-	lock := flock.New(path, flock.SetFlag(os.O_RDONLY))
-	defer func() { _ = lock.Close() }()
-	locked, err := lock.TryRLock()
+	defer handle.Close()
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false, err
+	}
+	lock, err := tryPublicationLock(handle, rel, false, true)
 	if os.IsNotExist(err) {
 		return false, nil
 	}
-	return !locked, err
+	if err != nil || lock == nil {
+		return lock == nil, err
+	}
+	return false, lock.close(false)
 }
 
 // The publication journal is reserved separately from the output tree.
@@ -460,10 +531,28 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 	} else if err != nil {
 		return "", fmt.Errorf("resolve publication parent: %w", err)
 	}
-	canonicalState := filepath.Join(canonicalParent, filepath.Base(state))
-	insideState := func(candidate, state string) bool {
-		rel, err := filepath.Rel(strings.ToLower(state), strings.ToLower(candidate))
-		return err == nil && !safepath.Escapes(rel)
+	canonicalRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", err
+	}
+	canonicalTarget := filepath.Join(canonicalParent, filepath.Base(target))
+	paths := []struct{ original, canonical string }{
+		{state, filepath.Join(canonicalParent, filepath.Base(state))},
+		{safepath.PublicationTargetLock(target), safepath.PublicationTargetLock(canonicalTarget)},
+		{safepath.PublicationPreviewLock(target), safepath.PublicationPreviewLock(canonicalTarget)},
+		{filepath.Join(absRoot, safepath.PublicationLockPath), filepath.Join(canonicalRoot, safepath.PublicationLockPath)},
+	}
+	inside := func(candidate, path string) bool {
+		rel, err := filepath.Rel(strings.ToLower(path), strings.ToLower(candidate))
+		return candidate != "" && err == nil && !safepath.Escapes(rel)
+	}
+	insideState := func(candidate, canonical string) bool {
+		for _, path := range paths {
+			if inside(candidate, path.original) || inside(canonical, path.canonical) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, source := range []struct{ field, path string }{
 		{"content_dir", cfg.ContentDir}, {"template_dir", cfg.TemplateDir},
@@ -473,8 +562,8 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 		if err != nil {
 			return "", err
 		}
-		canonical, canonicalErr := filepath.EvalSymlinks(candidate)
-		if insideState(candidate, state) || (canonicalErr == nil && insideState(canonical, canonicalState)) {
+		canonical, _ := filepath.EvalSymlinks(candidate)
+		if insideState(candidate, canonical) {
 			return "", fmt.Errorf("%s %q overlaps publication state %q", source.field, source.path, state)
 		}
 	}
@@ -488,50 +577,11 @@ func publicationDestination(siteRoot string, cfg config.SiteConfig, configPath s
 			return "", fmt.Errorf("resolve selected config: %w", err)
 		}
 
-		if insideState(configPath, state) || insideState(canonicalConfig, canonicalState) {
+		if insideState(configPath, canonicalConfig) {
 			return "", fmt.Errorf("selected config %q overlaps publication state %q", configPath, state)
 		}
 	}
 	return target, nil
-}
-
-func preparePublicationLock(root *os.Root, path string) error {
-	file, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err == nil {
-		return file.Close()
-	}
-	if !os.IsExist(err) {
-		return err
-	}
-	info, err := root.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("publication lock %q must be a regular file", path)
-	}
-	return nil
-}
-
-func lockPublication(root *os.Root, relative, destination string) (*flock.Flock, error) {
-	path := filepath.Join(root.Name(), relative)
-	if err := safepath.EnsureNoSymlinkPath(root.Name(), filepath.Dir(path)); err != nil {
-		return nil, err
-	}
-	if err := preparePublicationLock(root, relative); err != nil {
-		return nil, err
-	}
-	lock := flock.New(path, flock.SetFlag(os.O_RDWR))
-	locked, err := lock.TryLock()
-	if err != nil {
-		_ = lock.Close()
-		return nil, fmt.Errorf("lock %q for publication: %w", destination, err)
-	}
-	if !locked {
-		_ = lock.Close()
-		return nil, fmt.Errorf("%w %q", ErrPublicationBusy, destination)
-	}
-	return lock, nil
 }
 
 type recoveryAction int

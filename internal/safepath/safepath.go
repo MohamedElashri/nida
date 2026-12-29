@@ -307,10 +307,14 @@ func CopyFile(srcRoot, src, dstRoot, dst string) error {
 }
 
 const (
-	PublicationStatePrefix  = ".nida-build-"
-	PublicationLockPath     = ".nida-publish.lock"
-	PublicationOutputMarker = ".nida-publication"
-	PublicationMarker       = "nida publication v1\n"
+	PublicationStatePrefix   = ".nida-build-"
+	PublicationLockPath      = ".nida-publish.lock"
+	PublicationTargetPrefix  = ".nida-target-"
+	PublicationPreviewPrefix = ".nida-preview-"
+	PublicationOutputMarker  = ".nida-publication"
+	PublicationMarker        = "nida publication v1\n"
+	outputMarkerPrefix       = "nida publication v2\n"
+	outputMarkerLimit        = len(outputMarkerPrefix) + 48 + 1 + len(PublicationMarker) + 65
 )
 
 // IsPublicationState reports whether dir contains Nida's ownership marker.
@@ -318,18 +322,17 @@ func IsPublicationState(root, dir string) bool {
 	return readPublicationMarker(root, dir, "owner", len(PublicationMarker)) == PublicationMarker
 }
 
-// PublishedOutputMarker returns the marker of an output with its own
-// publication journal. Older publications carry just the ownership string.
+// PublishedOutputMarker returns the preview marker of a locally published
+// tree. Old output needs its matching journal to prove ownership.
 func PublishedOutputMarker(root, dir string) string {
-	marker := readOutputMarker(root, dir)
-	if marker == "" || !IsPublicationState(root, PublicationStatePath(dir)) {
-		return ""
+	marker, bound := readOutputMarker(root, dir)
+	if bound || (marker != "" && IsPublicationState(root, PublicationStatePath(dir))) {
+		return marker
 	}
-	return marker
+	return ""
 }
 
-// IsPublishedOutput recognizes a published tree and its matching journal.
-// A journal can survive after the old output path is repurposed.
+// IsPublishedOutput recognizes a generated tree at its current location.
 func IsPublishedOutput(root, dir string) bool {
 	return validOutputMarker(PublishedOutputMarker(root, dir))
 }
@@ -337,18 +340,72 @@ func IsPublishedOutput(root, dir string) bool {
 // HasPublicationTreeMarker checks the tree itself. For a backup, callers
 // must separately verify ownership of the containing publication journal.
 func HasPublicationTreeMarker(root, dir string) bool {
-	return validOutputMarker(readOutputMarker(root, dir))
+	marker, _ := readOutputMarker(root, dir)
+	return validOutputMarker(marker)
 }
 
-func readOutputMarker(root, dir string) string {
-	const previewSuffixSize = 65 // hexadecimal SHA-256 followed by a newline
-	return readPublicationMarker(root, dir, PublicationOutputMarker, len(PublicationMarker)+previewSuffixSize)
+func readOutputMarker(root, dir string) (marker string, bound bool) {
+	marker = readPublicationMarker(root, dir, PublicationOutputMarker, outputMarkerLimit)
+	if !strings.HasPrefix(marker, outputMarkerPrefix) {
+		return marker, false
+	}
+	output, err := OpenDirectory(root, dir)
+	if err != nil {
+		return "", false
+	}
+	defer output.Close()
+	return boundOutputMarker(output, marker), true
+}
+
+// BindPublicationMarker lets a tree prove local ownership after its journal
+// is removed. Renaming a tree preserves its directory identity; copying it
+// or reusing its path for source files does not.
+func BindPublicationMarker(output *os.Root, marker string) (string, error) {
+	identity, err := outputDirectoryIdentity(output)
+	if err != nil {
+		return "", err
+	}
+	return outputMarkerPrefix + identity + "\n" + marker, nil
+}
+
+func boundOutputMarker(output *os.Root, raw string) string {
+	bound, _ := strings.CutPrefix(raw, outputMarkerPrefix)
+	identity, marker, ok := strings.Cut(bound, "\n")
+	if !ok || !validOutputMarker(marker) {
+		return ""
+	}
+	actual, err := outputDirectoryIdentity(output)
+	if err != nil || actual != identity {
+		return ""
+	}
+	return marker
+}
+
+// ReadPreviewMarker reads a marker from an already opened output tree.
+func ReadPreviewMarker(output *os.Root) string {
+	file, err := OpenAt(output, PublicationOutputMarker)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(outputMarkerLimit)+1))
+	if err != nil || len(data) > outputMarkerLimit {
+		return ""
+	}
+	marker := string(data)
+	if strings.HasPrefix(marker, outputMarkerPrefix) {
+		return boundOutputMarker(output, marker)
+	}
+	return marker
 }
 
 func validOutputMarker(marker string) bool {
 	suffix, ok := strings.CutPrefix(marker, PublicationMarker)
+	if !ok {
+		return false
+	}
 	if suffix == "" {
-		return ok
+		return true
 	}
 	digest, ok := strings.CutSuffix(suffix, "\n")
 	if !ok || len(digest) != 64 {
@@ -393,4 +450,12 @@ func readPublicationMarker(root, dir, name string, maxSize int) string {
 // tree and recovery data. Callers must still validate access to this path.
 func PublicationStatePath(output string) string {
 	return filepath.Join(filepath.Dir(output), PublicationStatePrefix+filepath.Base(output))
+}
+
+func PublicationTargetLock(output string) string {
+	return filepath.Join(filepath.Dir(output), PublicationTargetPrefix+filepath.Base(output))
+}
+
+func PublicationPreviewLock(output string) string {
+	return filepath.Join(filepath.Dir(output), PublicationPreviewPrefix+filepath.Base(output))
 }

@@ -74,7 +74,7 @@ To check the output before uploading or require a specific release ID, see the [
 
 GitHub Pages works well with Nida because Nida produces plain static output. The recommended setup is to keep source files in the repository and let GitHub Actions publish the generated output as a Pages artifact.
 
-Keep the `.nida-publish.lock` file and `.nida-build-*/` directories out of version control. Commit generated output only if you maintain a generated branch.
+Nida removes its publication locks and staging journal after a successful build. Ignore `.nida-publish.lock`, `.nida-build-*/`, `.nida-target-*`, and `.nida-preview-*` in Git so files from an active or interrupted build stay out of version control. Commit generated output only if you maintain a generated branch.
 
 ## Project Pages base URL
 

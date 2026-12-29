@@ -82,7 +82,18 @@ func CheckPlan(siteRoot string, cfg config.SiteConfig, configPath string) (*Plan
 }
 
 func (p *Plan) addPublicationMarker(marker string) error {
-	return p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(marker))
+	if err := p.Emit(safepath.PublicationOutputMarker, "publication marker", strings.NewReader(marker)); err != nil || p.stage == nil {
+		return err
+	}
+	return p.writePublicationMarker(marker)
+}
+
+func (p *Plan) writePublicationMarker(marker string) error {
+	bound, err := safepath.BindPublicationMarker(p.stage, marker)
+	if err != nil {
+		return err
+	}
+	return p.stage.WriteFile(safepath.PublicationOutputMarker, []byte(bound), 0o644)
 }
 
 // AddPages claims paths in render order so later producers cannot overwrite them.
@@ -178,7 +189,7 @@ func (p *Plan) SignRelease(ctx context.Context, signer *release.Signer) (string,
 	}
 	// A signed tree belongs to Nida, but serve must refresh it before serving
 	// previews because live reload can change HTML after signing.
-	if err := p.stage.WriteFile(safepath.PublicationOutputMarker, []byte(safepath.PublicationMarker), 0o644); err != nil {
+	if err := p.writePublicationMarker(safepath.PublicationMarker); err != nil {
 		return "", err
 	}
 	return id, nil

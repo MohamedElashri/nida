@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,8 @@ import (
 	"github.com/MohamedElashri/nida/internal/bundled"
 	"github.com/MohamedElashri/nida/internal/markdown"
 	"github.com/MohamedElashri/nida/internal/migrate"
+	"github.com/MohamedElashri/nida/internal/pipeline"
+	"github.com/MohamedElashri/nida/internal/safepath"
 )
 
 func TestBuildLoadsConfigFromSiteRoot(t *testing.T) {
@@ -1408,6 +1411,15 @@ func TestBuildUsesEscapedPageURLInTemplatesAndSearch(t *testing.T) {
 
 func TestBuildReusesImageVariantsAcrossRuns(t *testing.T) {
 	root := t.TempDir()
+	cacheBase := t.TempDir()
+	switch runtime.GOOS {
+	case "darwin":
+		t.Setenv("HOME", cacheBase)
+	case "windows":
+		t.Setenv("LocalAppData", cacheBase)
+	default:
+		t.Setenv("XDG_CACHE_HOME", cacheBase)
+	}
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 	if code := run(stdout, stderr, []string{"init", root}); code != 0 {
 		t.Fatal(stderr.String())
@@ -1434,19 +1446,38 @@ func TestBuildReusesImageVariantsAcrossRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	state := filepath.Join(root, ".nida-build-public")
-	cache := filepath.Join(state, "image-variants")
+	target := filepath.Join(root, "public")
+	assertClean := func() {
+		t.Helper()
+		for _, path := range []string{
+			filepath.Join(root, safepath.PublicationLockPath),
+			safepath.PublicationStatePath(target),
+			safepath.PublicationTargetLock(target),
+			safepath.PublicationPreviewLock(target),
+		} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("unexpected publication state at %s: %v", path, err)
+			}
+		}
+	}
 	if code := run(stdout, stderr, []string{"check", root}); code != 0 {
 		t.Fatal(stderr.String())
 	}
-	if _, err := os.Stat(state); !os.IsNotExist(err) {
-		t.Fatalf("check wrote a publication journal: %v", err)
+	assertClean()
+	if entries, err := os.ReadDir(cacheBase); err != nil || len(entries) != 0 {
+		t.Fatalf("check wrote into the user cache: %v, %v", entries, err)
 	}
 
 	if code := run(stdout, stderr, []string{"build", root}); code != 0 {
 		t.Fatal(stderr.String())
 	}
-	original, err := os.Stat(cache)
+	assertClean()
+	cache, err := pipeline.OpenImageVariantCache(root, "public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	original, err := cache.Stat("image-variants")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1459,7 +1490,8 @@ func TestBuildReusesImageVariantsAcrossRuns(t *testing.T) {
 	if code := run(stdout, stderr, []string{"build", root}); code != 0 {
 		t.Fatal(stderr.String())
 	}
-	restored, err := os.Stat(cache)
+	assertClean()
+	restored, err := cache.Stat("image-variants")
 	if err != nil || !os.SameFile(original, restored) {
 		t.Fatalf("unchanged build rewrote its image cache: %v", err)
 	}

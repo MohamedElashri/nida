@@ -305,7 +305,7 @@ func shouldSkipPath(path, outputDir string) bool {
 	}
 	if outputDir != "" {
 		state := safepath.PublicationStatePath(outputDir)
-		for _, generated := range []string{outputDir, state} {
+		for _, generated := range []string{outputDir, state, safepath.PublicationTargetLock(outputDir), safepath.PublicationPreviewLock(outputDir)} {
 			if cleanPath == generated || strings.HasPrefix(cleanPath, generated+string(filepath.Separator)) {
 				return true
 			}

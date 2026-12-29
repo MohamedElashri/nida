@@ -19,7 +19,7 @@ Routes must start with `/`. Cleaned output paths cannot escape the output direct
 
 ## Planning and publishing
 
-Builds and preview rebuilds stage their output. The write plan records the producer of each path and rejects duplicate destinations and file-versus-directory conflicts. Once staging completes, Nida replaces the output tree. A publication lock serializes writers, and the previous tree is available for recovery if promotion is interrupted.
+Builds and preview rebuilds stage their output. The write plan records the producer of each path and rejects duplicate destinations and file-versus-directory conflicts. Once staging completes, Nida replaces the output tree. Publication locks serialize writers and are removed while still held. A process that opened an old lock file must verify that the file still matches the path before using it. The previous tree is available for recovery if promotion is interrupted. After a successful publication, the output marker identifies the published directory and the journal can be removed.
 
 `nida check` and migration validation run the same producers with a plan that records paths in memory. Preview rebuilds publish a fresh tree, so stale routes, fingerprints, and bundle resources disappear.
 
@@ -127,7 +127,7 @@ Templates can use the same presets:
 
 The pipeline guards image processing with maximum file size, maximum dimensions, and maximum pixel count.
 
-Responsive variants are resized and encoded in parallel within a per-image memory budget. A local cache in the publication journal stores up to 64 MiB of variants. It keys entries by the source bytes and image settings, discards corrupt or incompatible caches, and drops entries no longer used by a completed build. The cache is separate from the public tree.
+Responsive variants are resized and encoded in parallel within a per-image memory budget. A per-output cache in the operating system's per-user cache directory stores up to 64 MiB of variants. It keys entries by the source bytes and image settings, discards corrupt or incompatible caches, and drops entries no longer used by a completed build.
 
 When fingerprinting is enabled, both original and resized static image paths can be fingerprinted and added to the manifest. Bundle images are not fingerprinted. During `nida check`, variants with names independent of their bytes are validated and reserved without resizing or encoding.
 

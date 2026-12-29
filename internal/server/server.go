@@ -45,6 +45,10 @@ func fileHandlerWithBasePath(siteRoot, outputDir, basePath string, injectLiveRel
 
 	fileHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		unlock, err := output.LockPreviewSnapshot(r.Context(), siteRoot, absOutputDir)
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil {
 			http.Error(w, "Preview output is unavailable", http.StatusServiceUnavailable)
 			return
@@ -111,13 +115,7 @@ func matchesPublication(output *os.Root, expected *string) bool {
 	if expected == nil || *expected == "" {
 		return false
 	}
-	file, err := safepath.OpenAt(output, safepath.PublicationOutputMarker)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = file.Close() }()
-	marker, err := io.ReadAll(io.LimitReader(file, int64(len(*expected))+1))
-	return err == nil && string(marker) == *expected
+	return safepath.ReadPreviewMarker(output) == *expected
 }
 
 type noSymlinkFS struct {

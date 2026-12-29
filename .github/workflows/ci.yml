@@ -13,10 +13,18 @@ permissions:
   contents: read
 
 jobs:
-  macos-watcher:
+  publication-platforms:
     needs: vendor-dependabot
     if: ${{ !cancelled() }}
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            race: -race
+          - runner: windows-latest
+            race: ""
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Require successful vendoring when enabled
         if: ${{ needs.vendor-dependabot.result != 'success' && needs.vendor-dependabot.result != 'skipped' }}
@@ -37,8 +45,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Test native macOS watcher
-        run: go test -race ./internal/watcher
+      - name: Test native publication and filesystem watching
+        run: go test ${{ matrix.race }} ./internal/output ./internal/safepath ./internal/server ./internal/watcher
 
   test:
     needs: vendor-dependabot
