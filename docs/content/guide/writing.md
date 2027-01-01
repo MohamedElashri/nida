@@ -164,7 +164,9 @@ $$
 $$
 ```
 
-Nida converts the TeX to [MathML](https://developer.mozilla.org/docs/Web/MathML) while it builds the site, using [Temml](https://temml.org), which is bundled in the binary. Every current browser renders MathML natively, so pages load no math JavaScript. Inline math becomes `<span class="math math-inline"><math>...</math></span>` and display math becomes `<div class="math math-display"><math display="block">...</math></div>`. Temml supports about the same TeX as MathJax, including `\begin{align}`, `\operatorname`, and `\mathscr`; see its [function list](https://temml.org/docs/en/supported.html).
+Nida uses [gomathgo](https://github.com/polestorm/gomathgo) to convert TeX to [MathML](https://developer.mozilla.org/docs/Web/MathML) at build time. Browsers render MathML natively. Inline formulas use a `<span class="math math-inline">` wrapper and display blocks use `<div class="math math-display">`. MathML for display formulas has `display="block"`.
+
+The renderer supports commands such as `\begin{align}`, `\operatorname`, and `\mathscr`. Expand custom macros such as `\newcommand` and `\def` before using them in Nida, and remove equation labels written with `\tag`. See the [supported commands](https://github.com/polestorm/gomathgo/blob/v0.1.0/docs/commands.md) for the full list.
 
 Rendered on this page: Euler's identity is $e^{i\pi} + 1 = 0$, and
 
@@ -179,7 +181,7 @@ Inside a table, a `|` ends the cell even within math, so write `\lvert x \rvert`
 TeX that does not parse fails the build, and `nida check` reports it with the page and the formula:
 
 ```text
-render "posts/proof.md" markdown: render markdown: math $\frac{1}{$: Unexpected end of input in a macro argument, expected '}'
+render "posts/proof.md" markdown: render markdown: math $\frac{1}{$: formula: 1:9: unbalanced-braces: {: no matching }
 ```
 
 With `math` off, TeX is an error too, so a formula never reaches readers as raw dollar signs:
@@ -192,15 +194,15 @@ Only `$$...$$` and `$...$` containing TeX characters (`\`, `^`, `_`, `{`, or `}`
 
 ### Math fonts
 
-Browsers need a math font to draw MathML well. With `math` on, the [`nida-scripts` partial](#bundled-files) adds one small stylesheet to every page of the site, and the browser downloads the font only on pages that show math. `markdown.math_font` picks the font:
+With `math` on, `markdown.math_font` controls which stylesheet the [`nida-scripts` partial](#bundled-files) adds to each page. The browser requests the bundled Latin Modern font when it needs to render math.
 
 | Value | Font | Download |
 | --- | --- | --- |
-| `latin-modern` (default) | [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math), the look of LaTeX, the same in every browser | 9 KB stylesheet, 390 KB font, both cached |
-| `local` | The reader's installed math font, such as Cambria Math on Windows or STIX Two Math on macOS | 9 KB stylesheet, 10 KB font |
-| `none` | None from Nida: the theme styles MathML itself | nothing |
+| `latin-modern` (default) | [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math) | Stylesheet and a 390 KB WOFF2 font |
+| `local` | An installed math font or the browser's math font fallback | Stylesheet only |
+| `none` | Theme or browser defaults | No bundled math assets |
 
-With `local`, math looks different on each system, and Linux readers without a math font installed get a poorer fallback.
+With `local`, the browser picks the font from those available on the reader's system.
 
 Before 0.8.1, Nida passed TeX through as `\(...\)` and loaded KaTeX in the browser. KaTeX is no longer bundled: remove any KaTeX or MathJax scripts and CSS from your templates.
 
@@ -276,7 +278,7 @@ Use `@media (prefers-color-scheme: dark)` instead if your theme follows the read
 
 ## Bundled files {{< since "0.7.0" >}}
 
-Math and diagrams are rendered at build time, so Nida ships no JavaScript for them. Sites with math still need the math stylesheet and font, which are bundled in the binary so they work offline and without third-party requests. Add the built-in partial once, in `<head>` or before `</body>` in your base template:
+Math and diagrams are rendered at build time. The bundled math assets work offline. Add the built-in partial in `<head>` of your base template to load the selected stylesheet:
 
 ```html
 {{ template "nida-scripts" . }}
@@ -287,9 +289,10 @@ What it adds is set for the whole site by config, not decided page by page:
 
 | Files | Added when | Written to |
 | --- | --- | --- |
-| Math stylesheet and fonts | `markdown.math` is on and `markdown.math_font` is not `none` | `vendor/temml-<version>/`, or `vendor/temml-local-<version>/` with `math_font = "local"` |
+| Latin Modern Math stylesheet, font, and license | `markdown.math` is on and `markdown.math_font` is `latin-modern` | `vendor/math-<version>/` |
+| Local math stylesheet | `markdown.math` is on and `markdown.math_font` is `local` | `vendor/math-local-<version>/` |
 
-A site without math carries no files and gets no tags. In `<head>`, the font is ready before the math is drawn; before `</body>`, math can shift slightly once the font arrives.
+If your templates link directly to the old `vendor/temml-` or `vendor/temml-local-` paths, use `nida-scripts` or `bundledScripts` to select the current stylesheet.
 
 To load the stylesheet while `markdown.math` is off, for example for MathML your templates write themselves, pass `"math"`:
 

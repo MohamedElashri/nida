@@ -58,7 +58,7 @@ Route validation later rejects unsafe generated routes, so slug changes should b
 - heading attributes, for custom IDs such as `## Title {#id}`
 - a callout transformer that turns `> [!NOTE]` blockquotes into callout nodes
 - math block and inline parsers, always registered so TeX fails the build while `markdown.math` is off
-- custom renderers for fenced code, links, images, headings, callouts, and math, which `internal/mathml` converts to MathML with Temml
+- custom renderers for fenced code, links, images, headings, callouts, and math, which `internal/mathml` converts to MathML with gomathgo
 
 Hard wraps and raw HTML are both off by default; `markdown.hard_wraps` and `markdown.unsafe_html` turn them on.
 
@@ -111,9 +111,9 @@ External link attributes are controlled by `[markdown]` settings.
 
 Fenced code blocks are rendered by `internal/highlight` using the configured syntax theme. `parseCodeInfo` reads options from the info string, such as `go {title="main.go", hl_lines="2-3", linenos=true}`. `hl_lines` count from the first line of the block and are shifted by `linenostart` before they reach Chroma. A `mermaid` block is not highlighted: `internal/diagram` renders it to SVG with Pele, and the SVG is written inside `<div class="diagram">`. A diagram Pele cannot parse is a render error.
 
-Pele and Temml are JavaScript libraries run by `internal/jsengine` in goja, a JavaScript engine written in Go. Each library has a pool of at most four runtimes, started only when a site first needs one, and successful results are cached by input in bounded caches that survive preview rebuilds. A call that runs longer than 10 seconds is interrupted.
+`internal/jsengine` runs Pele in a pool of at most four goja runtimes, started when a site first renders a diagram. A call that runs longer than 10 seconds is interrupted. Successful diagram and math results use bounded caches that survive preview rebuilds.
 
-The libraries and goja are pinned in `third_party/`. `third_party/js/package-lock.json` pins Pele and Temml, and Dependabot opens pull requests that bump it; CI automatically runs `make vendor-js` to regenerate the embedded scripts, stylesheets, fonts, and the `TemmlVersion` constant, committing them to the branch. goja is a patched copy in `third_party/goja`, built as part of the nida module and imported as `github.com/MohamedElashri/nida/third_party/goja`, that drops the collation tables behind `String.prototype.localeCompare`, which neither library calls; a weekly workflow opens an issue when upstream goja moves. See `third_party/README.md`.
+`third_party/js/package-lock.json` pins Pele. On Dependabot updates, CI runs the `make vendor-js` generator and commits the updated assets. Nida builds goja from the patched copy in `third_party/goja`. The copy drops the collation tables behind `String.prototype.localeCompare`, which Pele does not call. A weekly workflow opens an issue when upstream goja moves. See `third_party/README.md`.
 
 A code block can start with:
 

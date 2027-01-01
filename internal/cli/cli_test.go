@@ -436,14 +436,16 @@ func TestBuildRendersMathAndDiagramsAtBuildTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(html), "<math>") || !strings.Contains(string(html), "/vendor/temml-"+bundled.TemmlVersion+"/Temml-Latin-Modern.css") {
-		t.Fatalf("expected MathML and the math stylesheet, got %s", html)
+	stylesheet := "/" + bundled.MathLatinModern.Dir() + "/latin-modern.css"
+	head, _, hasHead := strings.Cut(string(html), "</head>")
+	if !hasHead || !strings.Contains(head, stylesheet) || !strings.Contains(string(html), `<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">`) {
+		t.Fatalf("expected the math stylesheet in <head> and MathML in the page, got %s", html)
 	}
 	about, err := os.ReadFile(filepath.Join(dir, "public", "about", "index.html"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(about), "Temml-Latin-Modern.css") {
+	if !strings.Contains(string(about), stylesheet) {
 		t.Fatal("expected the math stylesheet site-wide, on pages without math too")
 	}
 	var written []string
@@ -453,8 +455,9 @@ func TestBuildRendersMathAndDiagramsAtBuildTime(t *testing.T) {
 		}
 		return nil
 	})
-	if !slices.Contains(written, "latinmodernmath.woff2") || slices.ContainsFunc(written, func(name string) bool { return strings.HasSuffix(name, ".js") }) {
-		t.Fatalf("expected the math stylesheet and fonts and no scripts, got %v", written)
+	slices.Sort(written)
+	if !slices.Equal(written, []string{"GUST-FONT-LICENSE.txt", "latin-modern.css", "latinmodernmath.woff2"}) {
+		t.Fatalf("expected only the stylesheet, font, and license, got %v", written)
 	}
 }
 

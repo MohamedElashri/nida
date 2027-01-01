@@ -87,7 +87,7 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
-      - name: Check bundled JavaScript matches third_party/js
+      - name: Check embedded Pele and math font assets
         run: go run ./scripts/vendorjs -check
 
       - name: Check patched goja matches upstream plus third_party/goja.patch
@@ -142,7 +142,7 @@ jobs:
           go-version-file: base/go.mod
           cache: false
 
-      - name: Vendor JavaScript for Dependabot
+      - name: Vendor assets for Dependabot
         id: vendor
         working-directory: update
         env:
@@ -157,7 +157,7 @@ jobs:
           if ! git diff --staged --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "vendor: update embedded JavaScript assets [dependabot skip]"
+            git commit -m "vendor: update embedded assets [dependabot skip]"
             git push origin "HEAD:refs/heads/${HEAD_REF}"
           fi
           printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"

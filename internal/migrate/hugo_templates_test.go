@@ -273,14 +273,18 @@ func TestHugoBrokenTranslationFallsBackToStarter(t *testing.T) {
 func TestHugoLayoutThatDoesNotParse(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"config.toml":                  "base_url = \"https://x.org\"\ntitle = \"T\"\n",
+		"config.toml":                  "base_url = \"https://x.org\"\ntitle = \"T\"\n\n[markdown]\nmath = true\n",
 		"content/_index.md":            "+++\ntitle = \"Home\"\n+++\n",
-		"content/a.md":                 "+++\ntitle = \"A\"\n+++\nbody\n",
+		"content/a.md":                 "+++\ntitle = \"A\"\n+++\nbody $x^2$\n",
 		"layouts/_default/single.html": `{{ if .Title }}unclosed`,
 	})
 	p, pages, _ := buildHugoTemplates(t, root)
 	if !strings.Contains(pages["/a/"], "<h1>A</h1>") {
 		t.Errorf("a generated single template should render the page: %q", pages["/a/"])
+	}
+	head, body, ok := strings.Cut(pages["/a/"], "</head>")
+	if !ok || !strings.Contains(head, "/latin-modern.css") || !strings.Contains(body, "<msup>") {
+		t.Errorf("a generated single template should load the math stylesheet in <head> and render the formula: %q", pages["/a/"])
 	}
 	if p.Report.Count(Manual) == 0 {
 		t.Error("the parse failure must be reported")

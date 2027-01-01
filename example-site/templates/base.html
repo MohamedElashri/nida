@@ -7,6 +7,7 @@
   <title>{{ .Title }} | {{ .Config.Title }}</title>
   <meta name="description" content="{{ default .Page.Description .Config.Description }}">
   <link rel="stylesheet" href="{{ asset "site.css" }}">
+  {{- template "nida-scripts" . }}
 </head>
 <body>
   <div class="page-shell">
@@ -25,7 +26,6 @@
       <p>{{ .Config.Description }}</p>
     </footer>
   </div>
-  {{- template "nida-scripts" . }}
 </body>
 </html>
 {{- end }}

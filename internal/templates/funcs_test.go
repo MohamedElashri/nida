@@ -191,11 +191,11 @@ func TestBundledScriptsFollowSiteConfig(t *testing.T) {
 	}
 	cfg.Markdown.Math = true
 	got := execute(t, cfg, `{{ bundledScripts . }}`, plain)
-	if !strings.Contains(got, `href="/docs/vendor/temml-`) || !strings.Contains(got, "Temml-Latin-Modern.css") || strings.Contains(got, "<script") {
+	if !strings.Contains(got, `href="/docs/vendor/math-`) || !strings.Contains(got, "latin-modern.css") || strings.Contains(got, "<script") {
 		t.Fatalf("expected the Latin Modern stylesheet on every page, got %s", got)
 	}
 	cfg.Markdown.MathFont = "local"
-	if got := execute(t, cfg, `{{ bundledScripts . }}`, []content.Page{plain}); !strings.Contains(got, "/vendor/temml-local-") {
+	if got := execute(t, cfg, `{{ bundledScripts . }}`, []content.Page{plain}); !strings.Contains(got, "/vendor/math-local-") {
 		t.Fatalf("expected the local-font stylesheet, got %s", got)
 	}
 	cfg.Markdown.MathFont = "none"
@@ -204,7 +204,7 @@ func TestBundledScriptsFollowSiteConfig(t *testing.T) {
 	}
 	cfg.Markdown.Math = false
 	cfg.Markdown.MathFont = "local"
-	if got := execute(t, cfg, `{{ bundledScripts . "math" }}`, plain); !strings.Contains(got, "Temml-Local.css") {
+	if got := execute(t, cfg, `{{ bundledScripts . "math" }}`, plain); !strings.Contains(got, "local.css") {
 		t.Fatalf("expected the stylesheet forced, got %s", got)
 	}
 }

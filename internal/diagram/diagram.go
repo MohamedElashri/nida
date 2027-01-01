@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/MohamedElashri/nida/internal/jsengine"
+	"github.com/MohamedElashri/nida/internal/rendercache"
 	"github.com/MohamedElashri/nida/third_party/goja"
 )
 
@@ -25,7 +26,7 @@ var peleSource []byte
 
 var (
 	pool  = jsengine.NewPool("Pele", peleSource, "pele.render")
-	cache jsengine.Cache
+	cache rendercache.Cache
 )
 
 // Error is a diagram that Pele cannot render.

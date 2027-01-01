@@ -7,47 +7,43 @@ import (
 )
 
 func TestMathFilesResolve(t *testing.T) {
-	for _, lib := range Libraries {
-		files, err := lib.Files()
-		if err != nil {
-			t.Fatal(err)
-		}
-		byPath := map[string][]byte{}
-		for _, f := range files {
-			byPath[f.Path] = f.Content
-		}
-		css := byPath[lib.Dir()+"/"+lib.styles[0]]
-		if !strings.Contains(string(css), "math {") {
-			t.Fatalf("%s: expected the Temml stylesheet, got %d bytes", lib.Name, len(css))
-		}
-		for _, m := range regexp.MustCompile(`url\('(?:\./)?([^']+\.woff2)'\)`).FindAllStringSubmatch(string(css), -1) {
-			if _, ok := byPath[lib.Dir()+"/"+m[1]]; !ok {
-				t.Fatalf("%s: CSS references missing font %s", lib.Name, m[1])
-			}
-		}
-		if _, ok := byPath[lib.Dir()+"/LICENSE"]; !ok {
-			t.Fatalf("%s: expected the license to be shipped", lib.Name)
-		}
+	latinModern, err := MathLatinModern.Files()
+	if err != nil {
+		t.Fatal(err)
 	}
-	local, _ := MathLocal.Files()
-	for _, f := range local {
-		if strings.HasSuffix(f.Path, "latinmodernmath.woff2") {
-			t.Fatal("the local font option must not ship Latin Modern")
-		}
+	byPath := map[string]string{}
+	for _, f := range latinModern {
+		byPath[f.Path] = string(f.Content)
+	}
+	prefix := MathLatinModern.Dir() + "/"
+	css := byPath[prefix+"latin-modern.css"]
+	fonts := regexp.MustCompile(`url\('([^']+\.woff2)'\)`).FindAllStringSubmatch(css, -1)
+	if !strings.Contains(css, "math {") || len(fonts) != 1 || !strings.HasPrefix(byPath[prefix+fonts[0][1]], "wOF2") {
+		t.Fatalf("expected the stylesheet to reference one bundled WOFF2 font, got %s", css)
+	}
+	if byPath[prefix+"GUST-FONT-LICENSE.txt"] == "" {
+		t.Fatal("expected the Latin Modern Math license to be shipped")
+	}
+	local, err := MathLocal.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(local) != 1 || local[0].Path != MathLocal.Dir()+"/local.css" || !strings.Contains(string(local[0].Content), "math {") || strings.Contains(string(local[0].Content), "url(") {
+		t.Fatalf("expected only the stylesheet and no font for the local option, got %v", local)
 	}
 }
 
 func TestUsedDetectsLinkedLibraries(t *testing.T) {
-	pages := []string{`<p>no styles</p>`, `<link rel="stylesheet" href="/blog/` + MathLocal.Dir() + `/Temml-Local.css">`}
+	pages := []string{`<p>no styles</p>`, `<link rel="stylesheet" href="/blog/` + MathLocal.Dir() + `/local.css">`}
 	used := Used(pages)
-	if len(used) != 1 || used[0].Name != "temml-local" {
+	if len(used) != 1 || used[0].Name != "math-local" {
 		t.Fatalf("unexpected libraries %+v", used)
 	}
 	if _, ok := Math("none"); ok {
 		t.Fatal(`math_font = "none" must ship no stylesheet`)
 	}
 	lib, _ := Math("latin-modern")
-	if got := string(lib.Tags("/blog")); got != `<link rel="stylesheet" href="/blog/vendor/temml-`+TemmlVersion+`/Temml-Latin-Modern.css">` {
+	if got := string(lib.Tags("/blog")); got != `<link rel="stylesheet" href="/blog/vendor/math-`+mathAssetsVersion+`/latin-modern.css">` {
 		t.Fatalf("unexpected tags %s", got)
 	}
 }

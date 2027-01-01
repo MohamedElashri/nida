@@ -8,6 +8,7 @@
   {{ if .Config.Feed.Enabled }}<link rel="alternate" type="application/atom+xml" title="{{ .Config.Title }}" href="{{ .BasePath }}/{{ .Config.Feed.Filename }}">{{ end }}
   {{ if .Config.RSS.Enabled }}<link rel="alternate" type="application/rss+xml" title="{{ .Config.Title }}" href="{{ .BasePath }}/{{ .Config.RSS.Filename }}">{{ end }}
   <link rel="stylesheet" href="{{ asset "nida-migrate.css" }}">
+  {{- template "nida-scripts" . }}
 </head>
 <body>
   <header class="site-header">
@@ -22,7 +23,6 @@
   <footer class="site-footer">
     {{ with .Config.Description }}<p>{{ . }}</p>{{ end }}
   </footer>
-  {{- template "nida-scripts" . }}
 </body>
 </html>
 {{- end }}

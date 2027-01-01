@@ -111,11 +111,11 @@ These five files make a complete theme for a small blog.
   {{ template "nida-seo" . }}
   <link rel="stylesheet" href="{{ asset "style.css" }}">
   {{ if .Config.Feed.Enabled }}<link rel="alternate" type="application/atom+xml" href="{{ .BasePath }}/{{ .Config.Feed.Filename }}">{{ end }}
+  {{ template "nida-scripts" . }}
 </head>
 <body>
   <header><a href="{{ .BasePath }}/">{{ .Config.Title }}</a></header>
   <main>{{ template "content" . }}</main>
-  {{ template "nida-scripts" . }}
 </body>
 </html>
 {{ end }}

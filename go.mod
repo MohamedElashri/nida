@@ -9,6 +9,7 @@ require (
 	github.com/gofrs/flock v0.13.2
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904
 	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/polestorm/gomathgo v0.1.0
 	github.com/tdewolff/minify/v2 v2.25.0
 	github.com/tdewolff/parse/v2 v2.25.0
 	github.com/yuin/goldmark v1.8.7
