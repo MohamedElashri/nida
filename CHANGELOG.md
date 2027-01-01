@@ -13,6 +13,12 @@ All notable changes to Nida are documented here.
 
 * Convert TeX to MathML at build time in pure Go. The included themes, example sites, and starter layouts load the selected stylesheet in the document head.
 
+### Dependency updates
+
+* Update Goldmark to 1.8.8 and regexp2 to 2.15.0. [#89](https://github.com/MohamedElashri/nida/pull/89), [#90](https://github.com/MohamedElashri/nida/pull/90)
+* Update `golang.org/x/net` to 0.65.0, `golang.org/x/image` to 0.49.0, `golang.org/x/sys` to 0.51.0, and `golang.org/x/text` to 0.45.0. [#82](https://github.com/MohamedElashri/nida/pull/82), [#83](https://github.com/MohamedElashri/nida/pull/83), [#84](https://github.com/MohamedElashri/nida/pull/84)
+* Update the GitHub Pages artifact action to 5.0.1. [#91](https://github.com/MohamedElashri/nida/pull/91)
+
 ### Upgrade from 0.8.x
 
 1. Stop any running Nida preview for the site, then run `nida check --site .` from the site root with the 0.9.0 binary. Add `--drafts` to include drafts and `--future` to include future-dated posts. A TeX error identifies the source page and formula so you can find it in your Markdown.
