@@ -2,7 +2,7 @@ Nida patches for goja. scripts/vendorgoja applies this file to upstream
 goja, then limits every file to 64-bit platforms.
 
 1. String.prototype.localeCompare compares code points instead of using
-   golang.org/x/text/collate. Pele and Temml never call localeCompare, and
+   golang.org/x/text/collate. Pele never calls localeCompare, and
    the collation tables add 1.3 MB to the nida binary.
 
 2. Integer conversions that CodeQL flags (go/incorrect-integer-conversion)

@@ -260,6 +260,7 @@ Nida copies page bundle resources next to the rendered page.
   {{ template "nida-seo" . }}
   {{ if .Config.Feed.Enabled }}<link rel="alternate" type="application/atom+xml" title="{{ .Config.Title }}" href="{{ .BasePath }}/{{ .Config.Feed.Filename }}">{{ end }}
   <link rel="stylesheet" href="{{ asset "site.css" }}">
+  {{- template "nida-scripts" . }}
 </head>
 <body>
   <header class="site-header">
@@ -277,7 +278,6 @@ Nida copies page bundle resources next to the rendered page.
   <footer class="site-footer">
     <p>{{ .Config.Description }}</p>
   </footer>
-  {{- template "nida-scripts" . }}
 </body>
 </html>
 {{- end }}

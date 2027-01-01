@@ -1,40 +1,31 @@
 # Third-party code
 
-Nida runs two JavaScript libraries at build time, Pele (Mermaid diagrams to
-SVG) and Temml (TeX to MathML), in goja, a JavaScript engine written in Go.
-This directory pins all three. Edit the pins here, never the generated files.
+Nida runs Pele in goja at build time to convert Mermaid diagrams to SVG.
+It renders TeX to MathML with gomathgo, pinned in `go.mod`. The math
+stylesheets in `internal/bundled/files/math/` are maintained in Nida.
 
-## Pele and Temml: `js/`
+## Pele in `js/`
 
-`js/package.json` and `js/package-lock.json` pin the npm packages. They are
-not installed: nothing here runs on Node. They exist so Dependabot can watch
-the versions.
+`js/package.json` and `js/package-lock.json` pin the Pele npm package for
+Dependabot. Nida builds and runs without Node.
 
-`make vendor-js` (`go run ./scripts/vendorjs`) downloads each tarball named
-in the lockfile, checks it against the lockfile's integrity hash, and writes:
+`make vendor-js` (`go run ./scripts/vendorjs`) downloads the Pele tarball,
+checks it against the lockfile's integrity hash, and writes:
 
 | File | From |
 | --- | --- |
 | `internal/diagram/files/pele.global.js.gz` | `pele/dist/pele.global.js`, gzipped |
-| `internal/mathml/files/temml.min.js.gz` | `temml/dist/temml.min.js`, gzipped |
-| `internal/bundled/files/temml/` | Temml's stylesheets, `Temml.woff2`, and license |
-| `internal/bundled/version.go` | `TemmlVersion` |
+| `internal/diagram/files/LICENSE` | `pele/LICENSE` |
 
-Latin Modern Math and its GUST Font License come from no npm package, so
-`scripts/vendorjs` pins them by URL and SHA-256 and downloads them only when
-the files on disk do not match.
+For an eligible Dependabot pull request, CI runs the base revision's vendor
+script against the updated lockfile and pushes the generated files to the
+branch. A Pele update can change diagram layouts.
 
-To update Temml by hand, set `TEMML_VERSION` to the release you want to pin.
+## Latin Modern Math
 
-```sh
-(cd third_party/js && npm install --package-lock-only --save-exact temml@"$TEMML_VERSION")
-make vendor-js
-go test ./...
-```
-
-For an eligible Dependabot pull request, CI runs the base revision's vendor script against the updated lockfile and pushes the generated files to the branch. Read the library's
-changelog: a new Pele release can change diagram layout, and a new Temml
-release can change MathML output or error messages that tests expect.
+`scripts/vendorjs` pins the Latin Modern Math WOFF2 file and its GUST Font
+License by URL and SHA-256. `make vendor-js` downloads them to
+`internal/bundled/files/math/` when they are missing or differ from the pin.
 
 ## goja: `goja/` and `goja.patch`
 
@@ -54,7 +45,7 @@ installed.
 The patch, described at its top:
 
 - makes `String.prototype.localeCompare` compare code points instead of
-  using `golang.org/x/text/collate`. Neither library calls `localeCompare`,
+  using `golang.org/x/text/collate`. Pele does not call `localeCompare`,
   and the collation tables would add 1.3 MB to the binary.
 - fixes integer conversions that CodeQL flags and that go wrong where `int`
   is 32 bits, such as a `toString` radix that truncates before its range

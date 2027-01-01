@@ -14,7 +14,7 @@ This page is for working on Nida from source.
 - Git
 - GoReleaser, only when validating release packaging
 
-Node is not needed. Pele, Temml, and goja are embedded in the repository; see [Bundled dependencies](#bundled-dependencies).
+Node is not needed. The repository embeds Pele, goja, the math stylesheets, and Latin Modern Math. See [Bundled dependencies](#bundled-dependencies).
 
 ## Common Commands
 
@@ -61,9 +61,10 @@ GOCACHE="$PWD/.gocache" go test ./...
 
 ## Bundled Dependencies
 
-Nida renders math and diagrams at build time with Pele and Temml, JavaScript libraries that run in goja, a JavaScript engine written in Go. All three are pinned in `third_party/`, and generated files are never edited by hand:
+Nida renders math with the Go module gomathgo and renders diagrams with Pele, a JavaScript library run by goja. Update bundled assets through their pins in `third_party/`.
 
-- `third_party/js/package-lock.json` pins Pele and Temml. Dependabot opens pull requests that bump it, and CI automatically vendors the updated assets and pushes them back to the PR branch.
+- `third_party/js/package-lock.json` pins Pele. Dependabot opens pull requests that update it, and CI vendors the updated assets.
+- `scripts/vendorjs` pins the Latin Modern Math font and its license.
 - `third_party/goja/` is upstream goja with `third_party/goja.patch` applied and every file limited to 64-bit platforms. A weekly workflow opens an issue when upstream moves; `make goja-update` applies the patch to the new version.
 
 `third_party/README.md` has the details.
@@ -95,15 +96,16 @@ internal/feeds/           Atom and RSS feeds, including scoped feeds
 internal/frontmatter/     TOML and YAML front matter
 internal/highlight/       Chroma syntax highlighting
 internal/i18n/            translation files and the t function
-internal/jsengine/        goja runtime pools for Pele and Temml
+internal/jsengine/        goja runtime pool for Pele
 internal/linkcheck/       external link checking for nida check --external
 internal/markdown/        Markdown rendering, shortcodes, callouts, math, TOC
-internal/mathml/          TeX to MathML with Temml
+internal/mathml/          TeX to MathML with gomathgo
 internal/migrate/         nida migrate from Hugo, Jekyll, Zola, Eleventy, Pelican
 internal/output/          output path planning and writing
 internal/parallel/        ordered parallel map used for rendering and writes
 internal/pipeline/        SCSS, minification, fingerprinting, image processing
 internal/render/          page rendering and template context
+internal/rendercache/     bounded caches for rendered math and diagrams
 internal/robots/          robots.txt
 internal/route/           URL validation and building
 internal/safepath/        path joining and symlink checks
@@ -118,7 +120,7 @@ internal/templates/       template loading, helpers, built-in partials
 internal/themes/          theme chain resolution
 internal/watcher/         local watch mode
 scripts/                  release notes and bundled dependency generators
-third_party/              pinned Pele, Temml, and patched goja
+third_party/              pinned Pele and patched goja
 ```
 
 ## Template Fixtures
@@ -133,7 +135,7 @@ Site files override theme files, and a child theme overrides its parent, for tem
 
 ## CI
 
-`.github/workflows/ci.yml` runs on branch pushes and pull requests. It checks formatting with `gofmt`, runs `go vet ./...`, checks that the bundled JavaScript and goja match their pins, runs `go test ./...`, builds both example sites, and runs `nida check` on the documentation site. A separate macOS job runs the watcher tests with the race detector.
+`.github/workflows/ci.yml` runs on branch pushes and pull requests. It checks formatting with `gofmt`, runs `go vet ./...`, verifies the bundled assets and goja, runs `go test ./...`, builds both example sites, and runs `nida check` on the documentation site. A separate macOS job runs the watcher tests with the race detector.
 
 `.github/workflows/goja.yml` runs weekly and opens or updates an issue when upstream goja has new commits, reporting whether the patch applies and the rendering tests pass.
 

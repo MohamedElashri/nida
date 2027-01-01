@@ -26,7 +26,7 @@ type Library struct {
 	files []string
 }
 
-// Dir is the library's directory in the output, such as vendor/temml-0.14.0.
+// Dir is the library's versioned directory in the output.
 func (l Library) Dir() string {
 	return "vendor/" + l.Name + "-" + l.Version
 }
@@ -51,19 +51,17 @@ const (
 )
 
 var (
-	// MathLatinModern styles MathML with the Latin Modern Math font, the
-	// look of LaTeX, the same in every browser.
+	// MathLatinModern styles MathML with the bundled Latin Modern Math font.
 	MathLatinModern = Library{
-		Name: "temml", Version: TemmlVersion, src: "temml",
-		styles: []string{"Temml-Latin-Modern.css"},
-		files:  []string{"Temml-Latin-Modern.css", "Temml.woff2", "latinmodernmath.woff2", "LICENSE", "GUST-FONT-LICENSE.txt"},
+		Name: "math", Version: mathAssetsVersion, src: "math",
+		styles: []string{"latin-modern.css"},
+		files:  []string{"latin-modern.css", "latinmodernmath.woff2", "GUST-FONT-LICENSE.txt"},
 	}
-	// MathLocal styles MathML with the reader's installed math fonts, such
-	// as Cambria Math or STIX Two Math, and downloads only a 10 KB font.
+	// MathLocal styles MathML with the reader's installed math fonts.
 	MathLocal = Library{
-		Name: "temml-local", Version: TemmlVersion, src: "temml",
-		styles: []string{"Temml-Local.css"},
-		files:  []string{"Temml-Local.css", "Temml.woff2", "LICENSE"},
+		Name: "math-local", Version: mathAssetsVersion, src: "math",
+		styles: []string{"local.css"},
+		files:  []string{"local.css"},
 	}
 	Libraries = []Library{MathLatinModern, MathLocal}
 )

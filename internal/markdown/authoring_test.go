@@ -115,12 +115,12 @@ func TestRenderMath(t *testing.T) {
 		t.Fatalf("Render returned error: %v", err)
 	}
 	for _, want := range []string{
-		`<span class="math math-inline"><math><mrow><msup><mi>e</mi>`,
+		`<span class="math math-inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><msup><mi>e</mi>`,
 		`<msub><mi>a</mi><mn>1</mn></msub><mo>∗</mo>`,
 		"costs $5 and $10.",
-		`<div class="math math-display"><math display="block"`,
+		`<div class="math math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block">`,
 		`<mo>&lt;</mo><mi>y</mi>`,
-		`<span class="math math-display"><math display="block"`,
+		`<span class="math math-display"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block">`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %q in\n%s", want, got)

@@ -125,7 +125,7 @@ docs-check: docs-release-notes ## Check the docs site for broken links and templ
 
 vendor: vendor-js vendor-goja ## Regenerate all embedded third-party code
 
-vendor-js: ## Regenerate embedded Pele and Temml files from third_party/js
+vendor-js: ## Regenerate embedded Pele and math font assets from third_party/js
 	$(GO) run ./scripts/vendorjs
 
 vendor-goja: ## Rebuild third_party/goja from third_party/goja.version
@@ -143,7 +143,7 @@ outdated: ## List Go modules and goja commits with newer versions
 	@$(GO) list -m -u -f '{{if and .Update (not .Indirect)}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}' all
 	@latest="$$($(GO) run ./scripts/vendorgoja -outdated)"; \
 	if [[ -n "$$latest" ]]; then echo "goja (third_party) -> $$latest: make goja-update GOJA=$$latest"; fi
-	@echo "Pele and Temml: Dependabot opens pull requests for third_party/js"
+	@echo "Pele: Dependabot opens pull requests for third_party/js"
 
 ##@ Release
 

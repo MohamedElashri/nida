@@ -433,7 +433,7 @@ func (t *hugoTr) generateEntry(b *strings.Builder, e entrySpec) {
 		fmt.Fprintf(b, "{{ define %q }}{{ template \"base\" . }}{{ end }}\n{{ define %q }}%s{{ end }}\n", e.name, blockName(t.baseBlock), body)
 		return
 	}
-	fmt.Fprintf(b, "{{ define %q }}<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{{ .Title }}</title></head><body>%s</body></html>{{ end }}\n", e.name, body)
+	fmt.Fprintf(b, "{{ define %q }}<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{{ .Title }}</title>{{ template \"nida-scripts\" . }}</head><body>%s</body></html>{{ end }}\n", e.name, body)
 }
 
 func (t *hugoTr) translateShortcode(rel, name string) error {

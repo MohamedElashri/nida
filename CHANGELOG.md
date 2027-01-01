@@ -2,6 +2,46 @@
 
 All notable changes to Nida are documented here.
 
+## [0.9.0] - 2027-01-01
+
+### Breaking changes
+
+* Nida now uses gomathgo to convert TeX to MathML. Formulas that rendered with Temml can fail `nida check` or `nida build` if they use commands outside the new renderer's supported subset. Examples include `\newcommand`, `\def`, `\tag`, and `\substack`. The renderer also limits each formula to 64 KiB of TeX and 100 levels of nesting.
+* Builds now publish math stylesheets under `vendor/math-<version>/` and `vendor/math-local-<version>/`. Links to `vendor/temml-*`, `vendor/temml-local-*`, or `Temml.woff2` need updating. Theme CSS and tests that rely on Temml's generated classes or exact markup may also need changes.
+
+### Changed
+
+* Convert TeX to MathML at build time in pure Go. The included themes, example sites, and starter layouts load the selected stylesheet in the document head.
+
+### Dependency updates
+
+* Update Goldmark to 1.8.8 and regexp2 to 2.15.0. [#89](https://github.com/MohamedElashri/nida/pull/89), [#90](https://github.com/MohamedElashri/nida/pull/90)
+* Update `golang.org/x/net` to 0.65.0, `golang.org/x/image` to 0.49.0, `golang.org/x/sys` to 0.51.0, and `golang.org/x/text` to 0.45.0. [#82](https://github.com/MohamedElashri/nida/pull/82), [#83](https://github.com/MohamedElashri/nida/pull/83), [#84](https://github.com/MohamedElashri/nida/pull/84)
+* Update the GitHub Pages artifact action to 5.0.1. [#91](https://github.com/MohamedElashri/nida/pull/91)
+
+### Upgrade from 0.8.x
+
+1. Stop any running Nida preview for the site, then run `nida check --site .` from the site root with the 0.9.0 binary. Add `--drafts` to include drafts and `--future` to include future-dated posts. A TeX error identifies the source page and formula so you can find it in your Markdown.
+2. Expand custom macros in the formula. For example, replace the first line with the second.
+
+   ```markdown
+   $\newcommand{\sq}[1]{(#1)^2}\sq{x+1}$
+   $(x+1)^2$
+   ```
+
+   For `\begin{equation}...\end{equation}`, put the formula directly between the `$$` markers. For `gather` or stacked limits in `\substack`, use `\begin{gathered}...\end{gathered}`. Move `\tag` labels into the surrounding prose and use a Markdown heading link for references. Check the [supported LaTeX commands](https://github.com/polestorm/gomathgo/blob/v0.1.0/docs/commands.md) for other replacements. Split oversized generated formulas into smaller expressions.
+
+3. If you maintain a custom theme or template, replace hard-coded Temml asset links with this line inside `<head>`. If the template already calls `nida-scripts`, use the existing call.
+
+   ```html
+   {{ template "nida-scripts" . }}
+   ```
+
+   For MathML written directly by a template when `markdown.math` is off, use `{{ bundledScripts "math" }}` in `<head>` to request the configured stylesheet. Style formulas through `.math-inline`, `.math-display`, or standard MathML elements such as `mfrac` instead of Temml-specific classes.
+
+4. Choose a font with `markdown.math_font`. `latin-modern` is the default and bundles Latin Modern Math. `local` uses installed fonts and publishes only a stylesheet. `none` lets the theme or browser style MathML without bundled math assets.
+5. Run `nida check --site .` again, then `nida build --site .`. Preview representative formulas with `nida serve --site .` and publish the rebuilt site, including the new `vendor/` assets. If your deployment copies files incrementally, remove the retired Temml assets from the host after the rebuilt pages are live.
+
 ## [0.8.13] - 2026-12-29
 
 ### Fixed
